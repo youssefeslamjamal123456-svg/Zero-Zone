@@ -34,17 +34,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.LocalDevicePlayerRepository
 import com.example.data.PlayerProfile
 import com.example.data.PlayerRepository
+import com.example.data.resolveFirestoreDatabaseId
 import com.example.engine3d.GlWorldRenderer
 import com.example.ui.GameHudOverlay
 import com.example.ui.GameViewModel
 import com.example.ui.LobbyScreen
 import com.example.ui.UiState
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.resolveWebClientId
 import com.example.ui.auth.signOutUser
 import com.example.ui.theme.ZoneZeroTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -70,6 +74,20 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppRoot() {
+    val context = LocalContext.current
+    val hasFirebase = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() && resolveWebClientId(context) != null
+    }
+
+    if (!hasFirebase) {
+        ZoneZeroGameHost(
+            currentUserId = "local_player",
+            displayName = "القائد",
+            useLocalStorage = true
+        )
+        return
+    }
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -86,7 +104,8 @@ private fun AppRoot() {
         key(user.uid) {
             ZoneZeroGameHost(
                 currentUserId = user.uid,
-                displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Commander"
+                displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Commander",
+                useLocalStorage = false
             )
         }
     }
@@ -95,21 +114,27 @@ private fun AppRoot() {
 @Composable
 private fun ZoneZeroGameHost(
     currentUserId: String,
-    displayName: String
+    displayName: String,
+    useLocalStorage: Boolean
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: GameViewModel = viewModel(
-        key = currentUserId,
+        key = "$currentUserId:$useLocalStorage",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val repository = if (useLocalStorage) {
+                    LocalDevicePlayerRepository(app)
+                } else {
+                    val databaseId = resolveFirestoreDatabaseId(app)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    PlayerRepository(db)
+                }
                 GameViewModel(
-                    repository = PlayerRepository(db),
+                    repository = repository,
                     currentUserId = currentUserId,
                     displayName = displayName
                 )
@@ -197,9 +222,11 @@ private fun ZoneZeroGameHost(
                 onPreviewSkin = { viewModel.previewSkin(it) },
                 onDismissBanner = { viewModel.clearBanner() },
                 onDismissGacha = { viewModel.dismissGachaResult() },
-                onSignOut = {
-                    viewModel.exitMatchToLobby()
-                    signOutUser(credentialManager, scope)
+                onSignOut = if (useLocalStorage) null else {
+                    {
+                        viewModel.exitMatchToLobby()
+                        signOutUser(credentialManager, scope)
+                    }
                 },
                 viewModel = viewModel
             )

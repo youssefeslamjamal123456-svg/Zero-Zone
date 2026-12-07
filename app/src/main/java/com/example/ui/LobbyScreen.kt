@@ -67,7 +67,7 @@ fun LobbyScreen(
     onPreviewSkin: (String?) -> Unit,
     onDismissBanner: () -> Unit,
     onDismissGacha: () -> Unit,
-    onSignOut: () -> Unit,
+    onSignOut: (() -> Unit)?,
     viewModel: GameViewModel
 ) {
     Box(
@@ -103,8 +103,10 @@ fun LobbyScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(profileState.message, color = TacticalCrimson)
-                        Button(onClick = onSignOut) {
-                            Text("تسجيل الخروج")
+                        if (onSignOut != null) {
+                            Button(onClick = onSignOut) {
+                                Text("تسجيل الخروج")
+                            }
                         }
                     }
                 }
@@ -159,15 +161,17 @@ fun LobbyScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TacticalTeal
                                 )
-                                IconButton(
-                                    onClick = onSignOut,
-                                    modifier = Modifier.size(48.dp).testTag("sign_out_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Logout,
-                                        contentDescription = "تسجيل الخروج",
-                                        tint = Color.White.copy(alpha = 0.85f)
-                                    )
+                                if (onSignOut != null) {
+                                    IconButton(
+                                        onClick = onSignOut,
+                                        modifier = Modifier.size(48.dp).testTag("sign_out_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = "تسجيل الخروج",
+                                            tint = Color.White.copy(alpha = 0.85f)
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -1,7 +1,7 @@
 package com.example.data
 
+import android.annotation.SuppressLint
 import android.content.Context
-import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -19,21 +19,26 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+@SuppressLint("DiscouragedApi")
+fun resolveFirestoreDatabaseId(context: Context): String {
+    val appCtx = context.applicationContext
+    val resId = appCtx.resources.getIdentifier("firestore_database_id", "string", appCtx.packageName)
+    return if (resId != 0) appCtx.getString(resId).ifBlank { "(default)" } else "(default)"
+}
+
 class PlayerRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
-) {
+) : PlayerDataSource {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        FirebaseFirestore.getInstance(resolveFirestoreDatabaseId(context))
     )
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
-    fun observeProfile(userId: String): Flow<PlayerProfile?> = flow {
+    override fun observeProfile(userId: String): Flow<PlayerProfile?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch." }
         val path = "users/$uid"
@@ -58,7 +63,7 @@ class PlayerRepository(
         )
     }
 
-    fun observeMatches(userId: String): Flow<List<MatchRecord>> = flow {
+    override fun observeMatches(userId: String): Flow<List<MatchRecord>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch." }
         val path = "users/$uid/matches"
@@ -84,7 +89,7 @@ class PlayerRepository(
         )
     }
 
-    suspend fun ensureProfileInitialized(userId: String, displayName: String): Result<Unit> {
+    override suspend fun ensureProfileInitialized(userId: String, displayName: String): Result<Unit> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId()
@@ -103,7 +108,7 @@ class PlayerRepository(
         }
     }
 
-    suspend fun updateProfileFields(userId: String, fields: Map<String, Any?>): Result<Unit> {
+    override suspend fun updateProfileFields(userId: String, fields: Map<String, Any?>): Result<Unit> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId()
@@ -121,7 +126,7 @@ class PlayerRepository(
         }
     }
 
-    suspend fun recordMatchResult(
+    override suspend fun recordMatchResult(
         userId: String,
         mapIndex: Int,
         difficulty: Int,

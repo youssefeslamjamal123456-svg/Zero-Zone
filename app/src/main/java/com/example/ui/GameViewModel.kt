@@ -6,8 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.GameSettings
 import com.example.data.HudOffset
 import com.example.data.MatchRecord
+import com.example.data.PlayerDataSource
 import com.example.data.PlayerProfile
-import com.example.data.PlayerRepository
 import com.example.engine3d.BattleSimulation
 import com.example.engine3d.LobbyPreviewState
 import com.example.engine3d.MatchConfig
@@ -51,7 +51,7 @@ data class GachaResultUi(
 )
 
 class GameViewModel(
-    private val repository: PlayerRepository,
+    private val repository: PlayerDataSource,
     private val currentUserId: String,
     private val displayName: String
 ) : ViewModel() {
