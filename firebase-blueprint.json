@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Authenticated player progression, inventory, loadout, and HUD/graphics settings for Zone Zero.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display name from Google account."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "In-game currency balance."
+        },
+        "materials": {
+          "type": "integer",
+          "description": "Weapon upgrade materials count."
+        },
+        "ownedSkins": {
+          "type": "array",
+          "description": "List of owned skin, plane, and grenade IDs."
+        },
+        "equippedChar": {
+          "type": "string",
+          "description": "Equipped character outfit ID."
+        },
+        "equippedWeapon": {
+          "type": "string",
+          "description": "Equipped weapon skin ID."
+        },
+        "equippedPlane": {
+          "type": "string",
+          "description": "Equipped drop plane skin ID."
+        },
+        "equippedGrenade": {
+          "type": "string",
+          "description": "Equipped grenade skin ID or empty string."
+        },
+        "selectedMap": {
+          "type": "integer",
+          "description": "Selected battle royale map index (0-2)."
+        },
+        "selectedDifficulty": {
+          "type": "integer",
+          "description": "Selected bot difficulty (0-2)."
+        },
+        "selectedStartWeapon": {
+          "type": "integer",
+          "description": "Selected starting weapon index (0-48)."
+        },
+        "selectedPerk": {
+          "type": "integer",
+          "description": "Selected combat perk index (0-1)."
+        },
+        "suitCoins": {
+          "type": "object",
+          "description": "Map of suit ID to accumulated duplicate suit tokens."
+        },
+        "suitPity": {
+          "type": "object",
+          "description": "Map of suit ID to pity pull counter (0-150)."
+        },
+        "weaponUpgrades": {
+          "type": "object",
+          "description": "Map of upgradeable set/crate ID to upgrade level (0-5)."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Map of game settings (aimAssist, autoFire, sensitivity, fpsCap, showFps, graphicsQuality)."
+        },
+        "hudPositions": {
+          "type": "object",
+          "description": "Map of HUD button ID to normalized {x, y} coordinates."
+        },
+        "totalKills": {
+          "type": "integer",
+          "description": "Cumulative bot eliminations."
+        },
+        "totalWins": {
+          "type": "integer",
+          "description": "Cumulative match victories."
+        },
+        "totalMatches": {
+          "type": "integer",
+          "description": "Cumulative matches played."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "coins",
+        "materials",
+        "ownedSkins",
+        "equippedChar",
+        "equippedWeapon",
+        "equippedPlane",
+        "equippedGrenade",
+        "selectedMap",
+        "selectedDifficulty",
+        "selectedStartWeapon",
+        "selectedPerk",
+        "suitCoins",
+        "suitPity",
+        "weaponUpgrades",
+        "settings",
+        "hudPositions",
+        "totalKills",
+        "totalWins",
+        "totalMatches",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Single completed battle royale match summary for player career history.",
+      "type": "object",
+      "properties": {
+        "mapIndex": {
+          "type": "integer",
+          "description": "Map index played (0-2)."
+        },
+        "difficulty": {
+          "type": "integer",
+          "description": "Difficulty played (0-2)."
+        },
+        "kills": {
+          "type": "integer",
+          "description": "Kills achieved in the match."
+        },
+        "rank": {
+          "type": "integer",
+          "description": "Final placement rank (1-40)."
+        },
+        "won": {
+          "type": "boolean",
+          "description": "Whether the player won the match."
+        },
+        "coinsEarned": {
+          "type": "integer",
+          "description": "Coins awarded for the match."
+        },
+        "weaponUsed": {
+          "type": "string",
+          "description": "Name of primary weapon used."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of match completion (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "mapIndex",
+        "difficulty",
+        "kills",
+        "rank",
+        "won",
+        "coinsEarned",
+        "weaponUsed",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Per-user Zone Zero progression, skins, upgrades, and settings document."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/MatchRecord"
+      },
+      "description": "Per-user Zone Zero match history subcollection."
+    }
+  }
+}

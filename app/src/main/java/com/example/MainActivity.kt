@@ -1,0 +1,208 @@
+package com.example
+
+import android.opengl.GLSurfaceView
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.PlayerProfile
+import com.example.data.PlayerRepository
+import com.example.engine3d.GlWorldRenderer
+import com.example.ui.GameHudOverlay
+import com.example.ui.GameViewModel
+import com.example.ui.LobbyScreen
+import com.example.ui.UiState
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOutUser
+import com.example.ui.theme.ZoneZeroTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+
+        setContent {
+            ZoneZeroTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    AppRoot()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    } else {
+        key(user.uid) {
+            ZoneZeroGameHost(
+                currentUserId = user.uid,
+                displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Commander"
+            )
+        }
+    }
+}
+
+@Composable
+private fun ZoneZeroGameHost(
+    currentUserId: String,
+    displayName: String
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: GameViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                GameViewModel(
+                    repository = PlayerRepository(db),
+                    currentUserId = currentUserId,
+                    displayName = displayName
+                )
+            }
+        }
+    )
+
+    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val matchesState by viewModel.matchesState.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val selectedPackId by viewModel.selectedPackId.collectAsStateWithLifecycle()
+    val previewSkinId by viewModel.previewSkinId.collectAsStateWithLifecycle()
+    val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
+    val gachaResult by viewModel.gachaResult.collectAsStateWithLifecycle()
+    val inMatch by viewModel.inMatch.collectAsStateWithLifecycle()
+    val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
+    val isEditingHud by viewModel.isEditingHud.collectAsStateWithLifecycle()
+    val coinsAwarded by viewModel.lastCoinsAwarded.collectAsStateWithLifecycle()
+
+    val renderer = remember(viewModel) { GlWorldRenderer(viewModel.simulation) }
+    var glSurfaceView by remember { mutableStateOf<GLSurfaceView?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, glSurfaceView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glSurfaceView?.onResume()
+                Lifecycle.Event.ON_PAUSE -> glSurfaceView?.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(profileState, inMatch, isEditingHud, previewSkinId) {
+        val profile = (profileState as? UiState.Success)?.data
+        if (profile != null) {
+            val st = profile.settingsObj()
+            renderer.fpsCap = st.fpsCap
+            renderer.graphicsQuality = st.graphicsQuality
+            renderer.lobbyPreview = viewModel.currentLobbyPreview(profile)
+        }
+        renderer.isMatchMode = inMatch && !isEditingHud
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                GLSurfaceView(ctx).apply {
+                    setEGLContextClientVersion(2)
+                    setRenderer(renderer)
+                    renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                    glSurfaceView = this
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        val profile = (profileState as? UiState.Success)?.data
+        if ((inMatch || isEditingHud) && profile != null) {
+            GameHudOverlay(
+                sim = viewModel.simulation,
+                profile = profile,
+                isEditingHud = isEditingHud,
+                isPaused = isPaused,
+                coinsAwarded = coinsAwarded,
+                onPause = { viewModel.pauseMatch() },
+                onResume = { viewModel.resumeMatch() },
+                onExitToLobby = { viewModel.exitMatchToLobby() },
+                onFinishEdit = { viewModel.finishHudEditor() },
+                onSaveHudOffset = { id, x, y -> viewModel.saveHudOffset(profile, id, x, y) },
+                onMatchFinished = { k, r, w, wep -> viewModel.onMatchFinished(profile, k, r, w, wep) }
+            )
+        } else {
+            LobbyScreen(
+                profileState = profileState,
+                matchesState = matchesState,
+                selectedTab = selectedTab,
+                selectedPackId = selectedPackId,
+                bannerMessage = bannerMessage,
+                gachaResult = gachaResult,
+                onSelectTab = { viewModel.selectTab(it) },
+                onOpenPack = { viewModel.openPack(it) },
+                onPreviewSkin = { viewModel.previewSkin(it) },
+                onDismissBanner = { viewModel.clearBanner() },
+                onDismissGacha = { viewModel.dismissGachaResult() },
+                onSignOut = {
+                    viewModel.exitMatchToLobby()
+                    signOutUser(credentialManager, scope)
+                },
+                viewModel = viewModel
+            )
+        }
+    }
+}

@@ -1,0 +1,178 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class PlayerRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    fun observeProfile(userId: String): Flow<PlayerProfile?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid"
+        emitAll(
+            db.collection("users").document(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(PlayerProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeMatches(userId: String): Flow<List<MatchRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid/matches"
+        emitAll(
+            db.collection("users").document(uid).collection("matches")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(20)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(MatchRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun ensureProfileInitialized(userId: String, displayName: String): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                docRef.set(PlayerProfile.defaultCreateMap(uid, displayName)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfileFields(userId: String, fields: Map<String, Any?>): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            val payload = fields.filterValues { it != null }.toMutableMap().apply {
+                this["updatedAt"] = FieldValue.serverTimestamp()
+            } as Map<String, Any>
+            db.collection("users").document(uid).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordMatchResult(
+        userId: String,
+        mapIndex: Int,
+        difficulty: Int,
+        kills: Int,
+        rank: Int,
+        won: Boolean,
+        coinsEarned: Int,
+        weaponUsed: String,
+        updatedCoins: Long,
+        updatedTotalKills: Long,
+        updatedTotalWins: Long,
+        updatedTotalMatches: Long
+    ): Result<Unit> {
+        val profilePath = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            val profileRef = db.collection("users").document(uid)
+            val matchRef = profileRef.collection("matches").document()
+
+            val batch = db.batch()
+            batch.set(
+                matchRef,
+                mapOf(
+                    "mapIndex" to mapIndex.coerceIn(0, 2).toLong(),
+                    "difficulty" to difficulty.coerceIn(0, 2).toLong(),
+                    "kills" to kills.coerceIn(0, 100).toLong(),
+                    "rank" to rank.coerceIn(1, 40).toLong(),
+                    "won" to won,
+                    "coinsEarned" to coinsEarned.coerceIn(0, 10000).toLong(),
+                    "weaponUsed" to weaponUsed.ifBlank { "مسدس" }.take(40),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                profileRef,
+                mapOf(
+                    "coins" to updatedCoins.coerceAtLeast(0L),
+                    "totalKills" to updatedTotalKills.coerceAtLeast(0L),
+                    "totalWins" to updatedTotalWins.coerceAtLeast(0L),
+                    "totalMatches" to updatedTotalMatches.coerceAtLeast(0L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, profilePath)
+            Result.failure(e)
+        }
+    }
+}

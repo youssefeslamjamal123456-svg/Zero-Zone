@@ -1,0 +1,6 @@
+{
+  "name": "Zone Zero",
+  "description": "3D Tactical Battle Royale Android Game with Arabic RTL interface, 49 weapons, 3 maps, vehicles, crates, weapon upgrades, and cloud progress sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,126 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPlayerProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.coins is int && data.coins >= 0 && data.coins <= 100000000 &&
+             data.materials is int && data.materials >= 0 && data.materials <= 1000000 &&
+             data.ownedSkins is list && data.ownedSkins.size() >= 1 && data.ownedSkins.size() <= 200 &&
+             data.ownedSkins[0] is string &&
+             data.equippedChar is string && data.equippedChar.size() >= 1 && data.equippedChar.size() <= 24 &&
+             data.equippedWeapon is string && data.equippedWeapon.size() >= 1 && data.equippedWeapon.size() <= 24 &&
+             data.equippedPlane is string && data.equippedPlane.size() >= 1 && data.equippedPlane.size() <= 24 &&
+             data.equippedGrenade is string && data.equippedGrenade.size() <= 24 &&
+             data.selectedMap is int && data.selectedMap >= 0 && data.selectedMap <= 2 &&
+             data.selectedDifficulty is int && data.selectedDifficulty >= 0 && data.selectedDifficulty <= 2 &&
+             data.selectedStartWeapon is int && data.selectedStartWeapon >= 0 && data.selectedStartWeapon <= 48 &&
+             data.selectedPerk is int && data.selectedPerk >= 0 && data.selectedPerk <= 1 &&
+             data.suitCoins is map && data.suitCoins.size() <= 20 &&
+             data.suitPity is map && data.suitPity.size() <= 20 &&
+             data.weaponUpgrades is map && data.weaponUpgrades.size() <= 30 &&
+             data.settings is map && data.settings.size() <= 15 &&
+             data.hudPositions is map && data.hudPositions.size() <= 20 &&
+             data.totalKills is int && data.totalKills >= 0 && data.totalKills <= 10000000 &&
+             data.totalWins is int && data.totalWins >= 0 && data.totalWins <= 1000000 &&
+             data.totalMatches is int && data.totalMatches >= 0 && data.totalMatches <= 1000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMatchRecord(data) {
+      return data.mapIndex is int && data.mapIndex >= 0 && data.mapIndex <= 2 &&
+             data.difficulty is int && data.difficulty >= 0 && data.difficulty <= 2 &&
+             data.kills is int && data.kills >= 0 && data.kills <= 100 &&
+             data.rank is int && data.rank >= 1 && data.rank <= 40 &&
+             data.won is bool &&
+             data.coinsEarned is int && data.coinsEarned >= 0 && data.coinsEarned <= 10000 &&
+             data.weaponUsed is string && data.weaponUsed.size() >= 1 && data.weaponUsed.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'coins', 'materials', 'ownedSkins',
+                         'equippedChar', 'equippedWeapon', 'equippedPlane', 'equippedGrenade',
+                         'selectedMap', 'selectedDifficulty', 'selectedStartWeapon', 'selectedPerk',
+                         'suitCoins', 'suitPity', 'weaponUpgrades', 'settings', 'hudPositions',
+                         'totalKills', 'totalWins', 'totalMatches', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'coins', 'materials', 'ownedSkins',
+                         'equippedChar', 'equippedWeapon', 'equippedPlane', 'equippedGrenade',
+                         'selectedMap', 'selectedDifficulty', 'selectedStartWeapon', 'selectedPerk',
+                         'suitCoins', 'suitPity', 'weaponUpgrades', 'settings', 'hudPositions',
+                         'totalKills', 'totalWins', 'totalMatches', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPlayerProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidPlayerProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'coins', 'materials', 'ownedSkins',
+                         'equippedChar', 'equippedWeapon', 'equippedPlane', 'equippedGrenade',
+                         'selectedMap', 'selectedDifficulty', 'selectedStartWeapon', 'selectedPerk',
+                         'suitCoins', 'suitPity', 'weaponUpgrades', 'settings', 'hudPositions',
+                         'totalKills', 'totalWins', 'totalMatches', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+
+      match /matches/{matchId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(matchId);
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(matchId) &&
+                         incoming().keys().hasAll([
+                           'mapIndex', 'difficulty', 'kills', 'rank',
+                           'won', 'coinsEarned', 'weaponUsed', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'mapIndex', 'difficulty', 'kills', 'rank',
+                           'won', 'coinsEarned', 'weaponUsed', 'createdAt'
+                         ]) &&
+                         isValidMatchRecord(incoming());
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}
