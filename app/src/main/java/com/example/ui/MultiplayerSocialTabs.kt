@@ -98,15 +98,18 @@ fun RoomsTab(profile: PlayerProfile, viewModel: GameViewModel) {
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "🌐 وضع الرومات الأونلاين السحابي",
+                        "🌐 وضع الأونلاين (رومات وأصدقاء وبحث سريع)",
                         style = MaterialTheme.typography.titleMedium,
                         color = AmberGold,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "تحتاج هذه النسخة تفعيل حساب السحابة (Firebase) للاتصال بلاعبين حقيقيين أونلاين. يمكنك تجربة مود مولدات الإحياء الآن أوفلاين ضد البوتات:",
+                        "نظام الأونلاين موجود بالكامل في الكود، لكن الـ APK الذي بُني عبر GitHub لا يحتوي ملف google-services.json السحابي.\n" +
+                            "لتشغيل الأونلاين على هاتفك الآن:\n" +
+                            "• حمّل الـ APK مباشرة من AI Studio (قائمة ⚙️ -> Generate APK / Export)\n" +
+                            "• أو أضف سر GOOGLE_SERVICES_JSON في إعدادات مستودع GitHub.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = Color.White.copy(alpha = 0.88f)
                     )
                     Button(
                         onClick = {
@@ -417,8 +420,8 @@ fun FriendsTab(profile: PlayerProfile, viewModel: GameViewModel) {
 
         if (!viewModel.isOnlineAvailable) {
             Text(
-                "🌐 إضافة الأصدقاء ودعوات الرومات تعمل عند تشغيل الحساب السحابي المرتبط بـ Google.",
-                color = Color.White.copy(alpha = 0.8f),
+                "🌐 إضافة الأصدقاء ودعوات الرومات تحتاج بناء الـ APK من AI Studio مباشرة (⚙️ -> Generate APK) أو إضافة سر GOOGLE_SERVICES_JSON في GitHub.",
+                color = Color.White.copy(alpha = 0.85f),
                 style = MaterialTheme.typography.bodyMedium
             )
             return

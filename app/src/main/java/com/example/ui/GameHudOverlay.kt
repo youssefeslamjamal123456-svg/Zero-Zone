@@ -267,7 +267,7 @@ fun GameHudOverlay(
                     targetLocked = hud.targetLocked
                 )
             } else if (!hud.inPlane) {
-                PubgCrosshairOverlay(targetLocked = hud.targetLocked)
+                PubgCrosshairOverlay(targetLocked = hud.targetLocked, bloom = hud.crosshairBloom)
             }
 
             if (hud.hitmarkerActive) {
@@ -945,18 +945,18 @@ private fun CompassBar(yawDeg: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PubgCrosshairOverlay(targetLocked: Boolean) {
-    val color = if (targetLocked) Color(0xFFFF3838) else Color.White.copy(alpha = 0.9f)
+private fun PubgCrosshairOverlay(targetLocked: Boolean, bloom: Float) {
+    val color = if (targetLocked) Color(0xFFFF3838) else Color.White.copy(alpha = 0.92f)
     Canvas(modifier = Modifier.fillMaxSize()) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
-        val gap = 10f
+        val gap = 9f + bloom.coerceIn(0f, 1.5f) * 26f
         val len = 14f
         drawCircle(color = color, radius = 2.6f, center = Offset(cx, cy))
-        drawLine(color, Offset(cx - gap - len, cy), Offset(cx - gap, cy), strokeWidth = 2.5f)
-        drawLine(color, Offset(cx + gap, cy), Offset(cx + gap + len, cy), strokeWidth = 2.5f)
-        drawLine(color, Offset(cx, cy - gap - len), Offset(cx, cy - gap), strokeWidth = 2.5f)
-        drawLine(color, Offset(cx, cy + gap), Offset(cx, cy + gap + len), strokeWidth = 2.5f)
+        drawLine(color, Offset(cx - gap - len, cy), Offset(cx - gap, cy), strokeWidth = 2.6f, cap = StrokeCap.Round)
+        drawLine(color, Offset(cx + gap, cy), Offset(cx + gap + len, cy), strokeWidth = 2.6f, cap = StrokeCap.Round)
+        drawLine(color, Offset(cx, cy - gap - len), Offset(cx, cy - gap), strokeWidth = 2.6f, cap = StrokeCap.Round)
+        drawLine(color, Offset(cx, cy + gap), Offset(cx, cy + gap + len), strokeWidth = 2.6f, cap = StrokeCap.Round)
     }
 }
 
@@ -999,12 +999,13 @@ private fun HitmarkerOverlay(isHeadshot: Boolean) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
-            val i = 10f
-            val o = 24f
-            drawLine(color, Offset(cx - o, cy - o), Offset(cx - i, cy - i), strokeWidth = 3.5f)
-            drawLine(color, Offset(cx + i, cy - i), Offset(cx + o, cy - o), strokeWidth = 3.5f)
-            drawLine(color, Offset(cx - o, cy + o), Offset(cx - i, cy + i), strokeWidth = 3.5f)
-            drawLine(color, Offset(cx + i, cy + i), Offset(cx + o, cy + o), strokeWidth = 3.5f)
+            val i = if (isHeadshot) 12f else 10f
+            val o = if (isHeadshot) 30f else 24f
+            val w = if (isHeadshot) 4.5f else 3.5f
+            drawLine(color, Offset(cx - o, cy - o), Offset(cx - i, cy - i), strokeWidth = w, cap = StrokeCap.Round)
+            drawLine(color, Offset(cx + i, cy - i), Offset(cx + o, cy - o), strokeWidth = w, cap = StrokeCap.Round)
+            drawLine(color, Offset(cx - o, cy + o), Offset(cx - i, cy + i), strokeWidth = w, cap = StrokeCap.Round)
+            drawLine(color, Offset(cx + i, cy + i), Offset(cx + o, cy + o), strokeWidth = w, cap = StrokeCap.Round)
         }
         if (isHeadshot) {
             Text(

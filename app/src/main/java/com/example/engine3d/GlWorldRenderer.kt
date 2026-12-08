@@ -245,6 +245,7 @@ class GlWorldRenderer(
                 prone = false,
                 aiming = false,
                 kick = 0f,
+                muzzleFlash = false,
                 parachute = false,
                 altitude = 0f,
                 timeSec = timeSec,
@@ -469,13 +470,23 @@ class GlWorldRenderer(
                     prone = sim.player.prone,
                     aiming = sim.player.aiming,
                     kick = sim.player.kick,
+                    muzzleFlash = sim.player.muzzleFlashTimer > 0f,
                     parachute = sim.player.freefalling && sim.player.parachuteOpen,
                     altitude = sim.player.y,
                     timeSec = timeSec,
                     isLobby = false
                 )
             } else if (isF1View && !sim.player.inPlane && !sim.player.freefalling && !sim.player.dead && !(sim.aiming && spec.scopeType == "s")) {
-                drawFirstPersonViewmodel(sim.player.weaponId, wepSkin, sim.player.kick, sim.player.aiming, timeSec)
+                drawFirstPersonViewmodel(
+                    weaponId = sim.player.weaponId,
+                    weaponSkin = wepSkin,
+                    kick = sim.player.kick,
+                    aiming = sim.player.aiming,
+                    moveSpeed = sim.player.moveSpeed,
+                    muzzleFlash = sim.player.muzzleFlashTimer > 0f,
+                    reloading = sim.player.reloadingTimer > 0f,
+                    timeSec = timeSec
+                )
             }
 
             for (b in sim.bots) {
@@ -500,6 +511,7 @@ class GlWorldRenderer(
                     prone = false,
                     aiming = false,
                     kick = b.kick,
+                    muzzleFlash = b.muzzleFlashTimer > 0f,
                     parachute = b.freefalling,
                     altitude = b.y,
                     timeSec = timeSec,
@@ -531,6 +543,7 @@ class GlWorldRenderer(
                     prone = rp.prone,
                     aiming = false,
                     kick = rp.kick,
+                    muzzleFlash = rp.firing && rp.kick > 0.08f,
                     parachute = rp.y > 4f,
                     altitude = rp.y,
                     timeSec = timeSec,
@@ -538,13 +551,32 @@ class GlWorldRenderer(
                 )
             }
 
-            // 10. Bullets & Grenades
+            // 10. Bullets (3D ballistic pitch tracers), Shell Casings & Grenades
             for (b in sim.bullets) {
+                val horiz = hypot(b.vx, b.vz).coerceAtLeast(0.01f)
+                val pitchDeg = Math.toDegrees(atan2(-b.vy.toDouble(), horiz.toDouble())).toFloat()
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
                 Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-                Matrix.scaleM(modelMatrix, 0, 0.06f, 0.06f, 0.9f)
-                drawMesh(boxMesh, modelMatrix, "#ffe680", emissiveHex = "#ffcc33")
+                Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+                Matrix.scaleM(modelMatrix, 0, 0.075f, 0.075f, 1.85f)
+                drawMesh(boxMesh, modelMatrix, "#ffcb47", emissiveHex = "#ff8811")
+
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
+                Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+                Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+                Matrix.scaleM(modelMatrix, 0, 0.038f, 0.038f, 1.15f)
+                drawMesh(boxMesh, modelMatrix, "#ffffff", emissiveHex = "#fff4a8")
+            }
+            for (p in sim.particles) {
+                if (p.kind != 0) continue
+                if (abs(p.x - px) > 75f || abs(p.z - pz) > 75f) continue
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
+                Matrix.rotateM(modelMatrix, 0, p.age * 880f, 0.7f, 1f, 0.4f)
+                Matrix.scaleM(modelMatrix, 0, 0.026f, 0.026f, 0.082f)
+                drawMesh(boxMesh, modelMatrix, p.colorHex, specular = 0.85f)
             }
             for (g in sim.grenades) {
                 Matrix.setIdentityM(modelMatrix, 0)
@@ -598,14 +630,62 @@ class GlWorldRenderer(
                 }
             }
 
-            // Explosions
+            // Explosions (dual fireball core + ground shockwave ring)
             for (ex in sim.explosions) {
                 val t = (ex.age / ex.maxAge).coerceIn(0f, 1f)
-                val rad = 0.8f + t * 5.2f
+                val rad = 0.85f + t * 5.6f
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, ex.x, ex.y + t * 1.5f, ex.z)
+                Matrix.translateM(modelMatrix, 0, ex.x, ex.y + t * 1.6f, ex.z)
                 Matrix.scaleM(modelMatrix, 0, rad, rad, rad)
                 drawMesh(sphereMesh, modelMatrix, "#ff6611", alpha = (1f - t) * 0.78f, emissiveHex = "#ff8822")
+
+                if (t < 0.65f) {
+                    val coreRad = rad * 0.48f
+                    val coreAlpha = ((1f - t / 0.65f) * 0.92f).coerceIn(0f, 1f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, ex.x, ex.y + t * 1.1f, ex.z)
+                    Matrix.scaleM(modelMatrix, 0, coreRad, coreRad, coreRad)
+                    drawMesh(sphereMesh, modelMatrix, "#fff8d6", alpha = coreAlpha, emissiveHex = "#ffffff")
+                }
+
+                val ringScale = 1.2f + t * 9.5f
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, ex.x, 0.08f, ex.z)
+                Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+                Matrix.scaleM(modelMatrix, 0, ringScale, ringScale, 1f)
+                drawMesh(ringMesh, modelMatrix, "#ffb347", alpha = (1f - t) * 0.65f, emissiveHex = "#ff7711")
+            }
+
+            // Realistic combat particles (blood mist, ricochet/muzzle sparks, smoke/dust puffs)
+            for (p in sim.particles) {
+                if (p.kind == 0) continue
+                if (abs(p.x - px) > 105f || abs(p.z - pz) > 105f) continue
+                val t = (p.age / p.maxAge).coerceIn(0f, 1f)
+                val fade = (1f - t)
+                when (p.kind) {
+                    1 -> { // Blood hit mist
+                        val s = p.size * (0.9f + t * 1.5f)
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
+                        Matrix.scaleM(modelMatrix, 0, s, s, s)
+                        drawMesh(sphereMesh, modelMatrix, p.colorHex, alpha = fade * 0.85f)
+                    }
+                    2 -> { // Glowing sparks & bullet ricochets
+                        val s = p.size * (1f - t * 0.45f)
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
+                        Matrix.rotateM(modelMatrix, 0, p.age * 520f, 1f, 0.6f, 0.2f)
+                        Matrix.scaleM(modelMatrix, 0, s, s, s * 2.4f)
+                        drawMesh(boxMesh, modelMatrix, p.colorHex, alpha = fade * 0.95f, emissiveHex = p.emissiveHex)
+                    }
+                    else -> { // Muzzle smoke, impact dust, footstep dust
+                        val s = p.size * (0.85f + t * 2.1f)
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
+                        Matrix.scaleM(modelMatrix, 0, s, s * 0.8f, s)
+                        drawMesh(sphereMesh, modelMatrix, p.colorHex, alpha = fade * 0.42f)
+                    }
+                }
             }
 
             for (l in sim.loot) {
@@ -711,6 +791,9 @@ class GlWorldRenderer(
         weaponSkin: SkinItem?,
         kick: Float,
         aiming: Boolean,
+        moveSpeed: Float,
+        muzzleFlash: Boolean,
+        reloading: Boolean,
         timeSec: Float
     ) {
         val fx = sim.lookAtX - sim.camX
@@ -728,10 +811,16 @@ class GlWorldRenderer(
         val uy = fnz * rx - fnx * rz
         val uz = fny * rx
 
-        // Build camera-aligned world transform for weapon in lower-right (or centered when ADS)
-        val xOff = if (aiming) 0.0f else 0.24f
-        val yOff = if (aiming) -0.14f else -0.22f
-        val zOff = (if (aiming) 0.42f else 0.52f) - kick * 0.45f
+        // Realistic breathing + sprint walk sway + reload drop + kick recoil
+        val stride = (moveSpeed / 6f).coerceIn(0f, 1f)
+        val bobScale = if (aiming) 0.28f else 1.0f
+        val swayX = (sin(timeSec * 8.5f) * 0.016f * stride + sin(timeSec * 1.8f) * 0.003f) * bobScale
+        val swayY = (abs(cos(timeSec * 8.5f)) * -0.018f * stride + cos(timeSec * 2.2f) * 0.004f) * bobScale
+        val reloadDrop = if (reloading) -0.14f - 0.03f * abs(sin(timeSec * 6f)) else 0f
+
+        val xOff = (if (aiming) 0.0f else 0.24f) + swayX
+        val yOff = (if (aiming) -0.14f else -0.22f) + swayY + reloadDrop
+        val zOff = (if (aiming) 0.42f else 0.52f) - kick * 0.55f
 
         val vm = FloatArray(16)
         vm[0] = rx; vm[1] = 0f; vm[2] = rz; vm[3] = 0f
@@ -742,10 +831,17 @@ class GlWorldRenderer(
         vm[14] = sim.camZ + rz * xOff + uz * yOff + fnz * zOff
         vm[15] = 1f
 
+        if (reloading) {
+            Matrix.rotateM(vm, 0, -24f, 1f, 0f, 0f)
+            Matrix.rotateM(vm, 0, 18f, 0f, 1f, 0f)
+        } else if (kick > 0.005f) {
+            Matrix.rotateM(vm, 0, -kick * 24f, 1f, 0f, 0f)
+        }
+
         // Gloved right hand & forearm + left support hand
         drawBox(vm, 0.04f, -0.14f, -0.18f, 0.09f, 0.09f, 0.28f, "#282c26", texId = fabricTex)
         drawBox(vm, -0.11f, -0.11f, 0.14f, 0.085f, 0.085f, 0.26f, "#282c26", texId = fabricTex)
-        drawDetailedGunAtLocal(vm, weaponId, weaponSkin, kick, timeSec)
+        drawDetailedGunAtLocal(vm, weaponId, weaponSkin, kick, timeSec, muzzleFlash)
     }
 
     /**
@@ -769,6 +865,7 @@ class GlWorldRenderer(
         prone: Boolean,
         aiming: Boolean,
         kick: Float,
+        muzzleFlash: Boolean = false,
         parachute: Boolean,
         altitude: Float,
         timeSec: Float,
@@ -978,7 +1075,7 @@ class GlWorldRenderer(
             if (reloading) Matrix.rotateM(childMatrix, 0, 22f, 0f, 1f, 0f)
             if (kick > 0.01f) Matrix.rotateM(childMatrix, 0, -kick * 28f, 1f, 0f, 0f)
             Matrix.multiplyMM(gunRoot, 0, torsoMat, 0, childMatrix, 0)
-            drawDetailedGunAtLocal(gunRoot, weaponId, weaponSkin, kick, timeSec)
+            drawDetailedGunAtLocal(gunRoot, weaponId, weaponSkin, kick, timeSec, muzzleFlash)
         }
 
         // Character Skin Decorations
@@ -1131,7 +1228,8 @@ class GlWorldRenderer(
         weaponId: Int,
         skin: SkinItem?,
         kick: Float,
-        timeSec: Float
+        timeSec: Float,
+        muzzleFlash: Boolean = false
     ) {
         val spec = GameCatalog.gunVisualSpec(weaponId)
         val L = spec.bodyLen
@@ -1178,10 +1276,16 @@ class GlWorldRenderer(
         }
         if (spec.revolver) drawCylX(gunMat, 0f, 0.02f, 0f, 0.13f, 0.09f, b2)
 
-        // Muzzle Flash Burst when firing
-        if (kick > 0.09f && !spec.suppressed) {
-            drawBox(gunMat, 0f, 0f, muzzleZ + 0.12f, 0.18f, 0.18f, 0.24f, "#ffdd55", emissive = true)
-            drawBox(gunMat, 0f, 0f, muzzleZ + 0.18f, 0.30f, 0.05f, 0.12f, "#ffaa22", emissive = true)
+        // Dynamic Multi-Plane Star Muzzle Flash Burst when firing
+        if (muzzleFlash) {
+            if (spec.suppressed) {
+                drawBox(gunMat, 0f, 0f, muzzleZ + 0.14f, 0.08f, 0.08f, 0.14f, "#ffaa33", emissive = true)
+            } else {
+                val spin = (timeSec * 360f) % 90f
+                drawBoxRot(gunMat, 0f, 0f, muzzleZ + 0.16f, 0.36f, 0.06f, 0.16f, "#ffbb22", 0f, spin, emissive = true)
+                drawBoxRot(gunMat, 0f, 0f, muzzleZ + 0.16f, 0.06f, 0.36f, 0.16f, "#ffbb22", 0f, spin, emissive = true)
+                drawBox(gunMat, 0f, 0f, muzzleZ + 0.22f, 0.14f, 0.14f, 0.34f, "#fff29c", emissive = true)
+            }
         }
 
         val mz = if (spec.stockType == "b") -f * 0.2f else 0.02f

@@ -232,7 +232,7 @@ class GameViewModel(
 
     fun setOnlineMode(online: Boolean) {
         if (online && !isOnlineAvailable) {
-            _bannerMessage.value = "⚠️ اللعب الأونلاين يحتاج تشغيل نسخة Firebase (اضغط Push أو افتح المعاينة السحابية)"
+            _bannerMessage.value = "⚠️ هذه النسخة مبنية بدون google-services.json (لا يُرفع مع GitHub). لتفعيل الأونلاين حمّل الـ APK من ⚙️ في AI Studio أو أضف GOOGLE_SERVICES_JSON في GitHub Secrets."
             _isOnlineMode.value = false
             return
         }
