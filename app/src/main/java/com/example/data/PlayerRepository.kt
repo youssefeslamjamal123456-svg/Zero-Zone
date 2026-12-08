@@ -10,6 +10,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -96,8 +97,40 @@ class PlayerRepository(
             check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
+            val friendCode = PlayerProfile.computeFriendCode(uid)
             if (!snap.exists()) {
-                docRef.set(PlayerProfile.defaultCreateMap(uid, displayName)).await()
+                val createMap = PlayerProfile.defaultCreateMap(uid, displayName)
+                docRef.set(createMap).await()
+                syncFriendCodeIndex(
+                    uid = uid,
+                    friendCode = friendCode,
+                    displayName = displayName.trim().ifEmpty { "Commander" }.take(60),
+                    level = 1,
+                    equippedChar = "c0",
+                    totalWins = 0L,
+                    totalKills = 0L
+                )
+            } else {
+                val prof = snap.toObject(PlayerProfile::class.java)
+                if (prof != null) {
+                    if (prof.friendCode.isBlank()) {
+                        docRef.update(
+                            mapOf(
+                                "friendCode" to friendCode,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                    syncFriendCodeIndex(
+                        uid = uid,
+                        friendCode = prof.resolvedFriendCode(),
+                        displayName = prof.displayName,
+                        level = prof.accountLevel(),
+                        equippedChar = prof.equippedChar,
+                        totalWins = prof.totalWins,
+                        totalKills = prof.totalKills
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -105,6 +138,32 @@ class PlayerRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun syncFriendCodeIndex(
+        uid: String,
+        friendCode: String,
+        displayName: String,
+        level: Int,
+        equippedChar: String,
+        totalWins: Long,
+        totalKills: Long
+    ) {
+        val code = friendCode.trim().uppercase().take(16)
+        if (code.length < 3) return
+        val payload = mapOf(
+            "userId" to uid,
+            "friendCode" to code,
+            "displayName" to displayName.ifBlank { "Commander" }.take(60),
+            "level" to level.coerceIn(1, 100).toLong(),
+            "equippedChar" to equippedChar.ifBlank { "c0" }.take(24),
+            "totalWins" to totalWins.coerceAtLeast(0L),
+            "totalKills" to totalKills.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        runCatching {
+            db.collection("friendCodes").document(code).set(payload, SetOptions.merge()).await()
         }
     }
 
@@ -136,6 +195,8 @@ class PlayerRepository(
         coinsEarned: Int,
         weaponUsed: String,
         updatedCoins: Long,
+        updatedXp: Long,
+        updatedZzc: Long,
         updatedTotalKills: Long,
         updatedTotalWins: Long,
         updatedTotalMatches: Long
@@ -165,6 +226,8 @@ class PlayerRepository(
                 profileRef,
                 mapOf(
                     "coins" to updatedCoins.coerceAtLeast(0L),
+                    "xp" to updatedXp.coerceAtLeast(0L),
+                    "zzc" to updatedZzc.coerceAtLeast(0L),
                     "totalKills" to updatedTotalKills.coerceAtLeast(0L),
                     "totalWins" to updatedTotalWins.coerceAtLeast(0L),
                     "totalMatches" to updatedTotalMatches.coerceAtLeast(0L),
@@ -172,6 +235,18 @@ class PlayerRepository(
                 )
             )
             batch.commit().await()
+            val newLevel = (1 + (updatedXp / 250L).toInt()).coerceIn(1, 100)
+            runCatching {
+                db.collection("friendCodes").document(PlayerProfile.computeFriendCode(uid))
+                    .update(
+                        mapOf(
+                            "level" to newLevel.toLong(),
+                            "totalKills" to updatedTotalKills.coerceAtLeast(0L),
+                            "totalWins" to updatedTotalWins.coerceAtLeast(0L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

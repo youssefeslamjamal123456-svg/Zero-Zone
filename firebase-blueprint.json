@@ -2,193 +2,185 @@
   "entities": {
     "PlayerProfile": {
       "title": "PlayerProfile",
-      "description": "Authenticated player progression, inventory, loadout, and HUD/graphics settings for Zone Zero.",
+      "description": "Authenticated player progression, account XP/level, ZZC balance, inventory, loadout, and HUD/graphics settings for Zone Zero.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the player."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Player display name from Google account."
-        },
-        "coins": {
-          "type": "integer",
-          "description": "In-game currency balance."
-        },
-        "materials": {
-          "type": "integer",
-          "description": "Weapon upgrade materials count."
-        },
-        "ownedSkins": {
-          "type": "array",
-          "description": "List of owned skin, plane, and grenade IDs."
-        },
-        "equippedChar": {
-          "type": "string",
-          "description": "Equipped character outfit ID."
-        },
-        "equippedWeapon": {
-          "type": "string",
-          "description": "Equipped weapon skin ID."
-        },
-        "equippedPlane": {
-          "type": "string",
-          "description": "Equipped drop plane skin ID."
-        },
-        "equippedGrenade": {
-          "type": "string",
-          "description": "Equipped grenade skin ID or empty string."
-        },
-        "selectedMap": {
-          "type": "integer",
-          "description": "Selected battle royale map index (0-2)."
-        },
-        "selectedDifficulty": {
-          "type": "integer",
-          "description": "Selected bot difficulty (0-2)."
-        },
-        "selectedStartWeapon": {
-          "type": "integer",
-          "description": "Selected starting weapon index (0-48)."
-        },
-        "selectedPerk": {
-          "type": "integer",
-          "description": "Selected combat perk index (0-1)."
-        },
-        "suitCoins": {
-          "type": "object",
-          "description": "Map of suit ID to accumulated duplicate suit tokens."
-        },
-        "suitPity": {
-          "type": "object",
-          "description": "Map of suit ID to pity pull counter (0-150)."
-        },
-        "weaponUpgrades": {
-          "type": "object",
-          "description": "Map of upgradeable set/crate ID to upgrade level (0-5)."
-        },
-        "settings": {
-          "type": "object",
-          "description": "Map of game settings (aimAssist, autoFire, sensitivity, fpsCap, showFps, graphicsQuality)."
-        },
-        "hudPositions": {
-          "type": "object",
-          "description": "Map of HUD button ID to normalized {x, y} coordinates."
-        },
-        "totalKills": {
-          "type": "integer",
-          "description": "Cumulative bot eliminations."
-        },
-        "totalWins": {
-          "type": "integer",
-          "description": "Cumulative match victories."
-        },
-        "totalMatches": {
-          "type": "integer",
-          "description": "Cumulative matches played."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server update timestamp (FieldValue.serverTimestamp())."
-        }
+        "userId": { "type": "string", "description": "Firebase Auth UID of the player." },
+        "displayName": { "type": "string", "description": "Player display name." },
+        "coins": { "type": "integer", "description": "In-game coin currency balance." },
+        "zzc": { "type": "integer", "description": "Premium ZZC currency balance." },
+        "xp": { "type": "integer", "description": "Cumulative account experience points." },
+        "friendCode": { "type": "string", "description": "Unique friend lookup code (e.g., ZZ4A8F12)." },
+        "materials": { "type": "integer", "description": "Weapon upgrade materials count." },
+        "ownedSkins": { "type": "array", "description": "List of owned skin, plane, and grenade IDs." },
+        "equippedChar": { "type": "string", "description": "Equipped character outfit ID." },
+        "equippedWeapon": { "type": "string", "description": "Equipped weapon skin ID." },
+        "equippedPlane": { "type": "string", "description": "Equipped drop plane skin ID." },
+        "equippedGrenade": { "type": "string", "description": "Equipped grenade skin ID or empty string." },
+        "selectedMap": { "type": "integer", "description": "Selected battle royale map index (0-2)." },
+        "selectedDifficulty": { "type": "integer", "description": "Selected bot difficulty (0-2)." },
+        "selectedStartWeapon": { "type": "integer", "description": "Selected starting weapon index (0-48)." },
+        "selectedPerk": { "type": "integer", "description": "Selected combat perk index (0-1)." },
+        "suitCoins": { "type": "object", "description": "Map of suit ID to accumulated duplicate suit tokens." },
+        "suitPity": { "type": "object", "description": "Map of suit ID to pity pull counter (0-150)." },
+        "weaponUpgrades": { "type": "object", "description": "Map of upgradeable set/crate ID to upgrade level (0-5)." },
+        "settings": { "type": "object", "description": "Map of game settings." },
+        "hudPositions": { "type": "object", "description": "Map of HUD button ID to normalized {x, y} coordinates." },
+        "totalKills": { "type": "integer", "description": "Cumulative eliminations." },
+        "totalWins": { "type": "integer", "description": "Cumulative match victories." },
+        "totalMatches": { "type": "integer", "description": "Cumulative matches played." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
       },
       "required": [
-        "userId",
-        "displayName",
-        "coins",
-        "materials",
-        "ownedSkins",
-        "equippedChar",
-        "equippedWeapon",
-        "equippedPlane",
-        "equippedGrenade",
-        "selectedMap",
-        "selectedDifficulty",
-        "selectedStartWeapon",
-        "selectedPerk",
-        "suitCoins",
-        "suitPity",
-        "weaponUpgrades",
-        "settings",
-        "hudPositions",
-        "totalKills",
-        "totalWins",
-        "totalMatches",
-        "createdAt",
-        "updatedAt"
+        "userId", "displayName", "coins", "materials", "ownedSkins",
+        "equippedChar", "equippedWeapon", "equippedPlane", "equippedGrenade",
+        "selectedMap", "selectedDifficulty", "selectedStartWeapon", "selectedPerk",
+        "suitCoins", "suitPity", "weaponUpgrades", "settings", "hudPositions",
+        "totalKills", "totalWins", "totalMatches", "createdAt", "updatedAt"
       ]
     },
     "MatchRecord": {
       "title": "MatchRecord",
-      "description": "Single completed battle royale match summary for player career history.",
+      "description": "Single completed battle royale or arena match summary.",
       "type": "object",
       "properties": {
-        "mapIndex": {
-          "type": "integer",
-          "description": "Map index played (0-2)."
-        },
-        "difficulty": {
-          "type": "integer",
-          "description": "Difficulty played (0-2)."
-        },
-        "kills": {
-          "type": "integer",
-          "description": "Kills achieved in the match."
-        },
-        "rank": {
-          "type": "integer",
-          "description": "Final placement rank (1-40)."
-        },
-        "won": {
-          "type": "boolean",
-          "description": "Whether the player won the match."
-        },
-        "coinsEarned": {
-          "type": "integer",
-          "description": "Coins awarded for the match."
-        },
-        "weaponUsed": {
-          "type": "string",
-          "description": "Name of primary weapon used."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of match completion (FieldValue.serverTimestamp())."
-        }
+        "mapIndex": { "type": "integer" },
+        "difficulty": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "rank": { "type": "integer" },
+        "won": { "type": "boolean" },
+        "coinsEarned": { "type": "integer" },
+        "weaponUsed": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "mapIndex",
-        "difficulty",
-        "kills",
-        "rank",
-        "won",
-        "coinsEarned",
-        "weaponUsed",
-        "createdAt"
-      ]
+      "required": ["mapIndex", "difficulty", "kills", "rank", "won", "coinsEarned", "weaponUsed", "createdAt"]
+    },
+    "FriendLookup": {
+      "title": "FriendLookup",
+      "description": "Public non-PII friend code index for looking up players by friendCode.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "friendCode": { "type": "string" },
+        "displayName": { "type": "string" },
+        "level": { "type": "integer" },
+        "equippedChar": { "type": "string" },
+        "totalWins": { "type": "integer" },
+        "totalKills": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "friendCode", "displayName", "level", "equippedChar", "totalWins", "totalKills", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Friend request / accepted friendship and room invite state between two players.",
+      "type": "object",
+      "properties": {
+        "users": { "type": "array" },
+        "requesterUid": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "targetName": { "type": "string" },
+        "requesterCode": { "type": "string" },
+        "targetCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "roomInviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["users", "requesterUid", "targetUid", "requesterName", "targetName", "requesterCode", "targetCode", "status", "roomInviteCode", "createdAt", "updatedAt"]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Multiplayer custom room or matchmaking lobby for Classic BR or Arena TDM modes.",
+      "type": "object",
+      "properties": {
+        "hostUid": { "type": "string" },
+        "hostName": { "type": "string" },
+        "roomName": { "type": "string" },
+        "mode": { "type": "string", "enum": ["classic", "arena"] },
+        "mapIndex": { "type": "integer" },
+        "fillBots": { "type": "boolean" },
+        "publicRoom": { "type": "boolean" },
+        "maxPlayers": { "type": "integer" },
+        "playerCount": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostUid", "hostName", "roomName", "mode", "mapIndex", "fillBots", "publicRoom", "maxPlayers", "playerCount", "memberUids", "status", "createdAt", "updatedAt"]
+    },
+    "RoomPlayerState": {
+      "title": "RoomPlayerState",
+      "description": "Per-player live transform, posture, HP, and combat state in an online room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "charSkinId": { "type": "string" },
+        "weaponId": { "type": "integer" },
+        "level": { "type": "integer" },
+        "ready": { "type": "boolean" },
+        "alive": { "type": "boolean" },
+        "kills": { "type": "integer" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yaw": { "type": "number" },
+        "hp": { "type": "number" },
+        "crouching": { "type": "boolean" },
+        "prone": { "type": "boolean" },
+        "firing": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "charSkinId", "weaponId", "level", "ready", "alive", "kills", "x", "y", "z", "yaw", "hp", "crouching", "prone", "firing", "updatedAt"]
+    },
+    "RoomHitEvent": {
+      "title": "RoomHitEvent",
+      "description": "Authenticated PvP hit event targeted to another player in the same room.",
+      "type": "object",
+      "properties": {
+        "attackerUid": { "type": "string" },
+        "attackerName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "damage": { "type": "integer" },
+        "headshot": { "type": "boolean" },
+        "weaponName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attackerUid", "attackerName", "targetUid", "damage", "headshot", "weaponName", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
-      "schema": {
-        "$ref": "#/entities/PlayerProfile"
-      },
-      "description": "Per-user Zone Zero progression, skins, upgrades, and settings document."
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Per-user Zone Zero progression, skins, upgrades, ZZC, XP, and settings document."
     },
     "/users/{userId}/matches/{matchId}": {
-      "schema": {
-        "$ref": "#/entities/MatchRecord"
-      },
+      "schema": { "$ref": "#/entities/MatchRecord" },
       "description": "Per-user Zone Zero match history subcollection."
+    },
+    "/friendCodes/{friendCode}": {
+      "schema": { "$ref": "#/entities/FriendLookup" },
+      "description": "Exact friend code lookup index for adding friends without exposing PII."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Friendships, pending requests, and room invitations scoped to both participant UIDs."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/OnlineRoom" },
+      "description": "Multiplayer custom rooms and public matchmaking lobbies."
+    },
+    "/rooms/{roomCode}/players/{playerUid}": {
+      "schema": { "$ref": "#/entities/RoomPlayerState" },
+      "description": "Live multiplayer player positions and state inside a room."
+    },
+    "/rooms/{roomCode}/hits/{hitId}": {
+      "schema": { "$ref": "#/entities/RoomHitEvent" },
+      "description": "Authenticated PvP hit damage events delivered to target players."
     }
   }
 }

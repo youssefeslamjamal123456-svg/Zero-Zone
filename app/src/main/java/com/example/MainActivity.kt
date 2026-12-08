@@ -34,8 +34,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.billing.PlayBillingManager
+import com.example.data.FirestoreSocialMultiplayerRepository
+import com.example.data.LocalAccountStore
 import com.example.data.LocalDevicePlayerRepository
-import com.example.data.PlayerProfile
+import com.example.data.OfflineSocialMultiplayerRepository
 import com.example.data.PlayerRepository
 import com.example.data.resolveFirestoreDatabaseId
 import com.example.engine3d.GlWorldRenderer
@@ -80,11 +83,29 @@ private fun AppRoot() {
     }
 
     if (!hasFirebase) {
-        ZoneZeroGameHost(
-            currentUserId = "local_player",
-            displayName = "القائد",
-            useLocalStorage = true
-        )
+        var localSession by remember { mutableStateOf(LocalAccountStore.getSavedSession(context)) }
+        val session = localSession
+        if (session == null) {
+            AuthScreen(
+                hasFirebase = false,
+                onAuthSuccess = {},
+                onLocalAuthSuccess = { name, email ->
+                    localSession = LocalAccountStore.saveSession(context, name, email)
+                }
+            )
+        } else {
+            key(session.userId) {
+                ZoneZeroGameHost(
+                    currentUserId = session.userId,
+                    displayName = session.displayName,
+                    useLocalStorage = true,
+                    onLocalSignOut = {
+                        LocalAccountStore.clearSession(context)
+                        localSession = null
+                    }
+                )
+            }
+        }
         return
     }
 
@@ -99,13 +120,17 @@ private fun AppRoot() {
 
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        AuthScreen(
+            hasFirebase = true,
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+        )
     } else {
         key(user.uid) {
             ZoneZeroGameHost(
                 currentUserId = user.uid,
                 displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Commander",
-                useLocalStorage = false
+                useLocalStorage = false,
+                onLocalSignOut = null
             )
         }
     }
@@ -115,7 +140,8 @@ private fun AppRoot() {
 private fun ZoneZeroGameHost(
     currentUserId: String,
     displayName: String,
-    useLocalStorage: Boolean
+    useLocalStorage: Boolean,
+    onLocalSignOut: (() -> Unit)?
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -126,21 +152,38 @@ private fun ZoneZeroGameHost(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val repository = if (useLocalStorage) {
-                    LocalDevicePlayerRepository(app)
+                val (repository, socialRepository) = if (useLocalStorage) {
+                    LocalDevicePlayerRepository(app) to OfflineSocialMultiplayerRepository()
                 } else {
                     val databaseId = resolveFirestoreDatabaseId(app)
                     val db = FirebaseFirestore.getInstance(databaseId)
-                    PlayerRepository(db)
+                    PlayerRepository(db) to FirestoreSocialMultiplayerRepository(db)
                 }
                 GameViewModel(
                     repository = repository,
+                    socialRepository = socialRepository,
                     currentUserId = currentUserId,
                     displayName = displayName
                 )
             }
         }
     )
+
+    val billingManager = remember(context, viewModel) {
+        PlayBillingManager(
+            context = context,
+            onZzcGranted = { _, amount, _ ->
+                viewModel.creditPurchasedZzc(amount, "Google Play")
+            },
+            onBillingStatusMessage = { msg ->
+                viewModel.showBanner(msg)
+            }
+        )
+    }
+    DisposableEffect(billingManager) {
+        billingManager.startConnection()
+        onDispose { billingManager.destroy() }
+    }
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val matchesState by viewModel.matchesState.collectAsStateWithLifecycle()
@@ -153,6 +196,9 @@ private fun ZoneZeroGameHost(
     val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
     val isEditingHud by viewModel.isEditingHud.collectAsStateWithLifecycle()
     val coinsAwarded by viewModel.lastCoinsAwarded.collectAsStateWithLifecycle()
+    val xpAwarded by viewModel.lastXpAwarded.collectAsStateWithLifecycle()
+    val zzcAwarded by viewModel.lastZzcAwarded.collectAsStateWithLifecycle()
+    val levelUpTo by viewModel.lastLevelUpTo.collectAsStateWithLifecycle()
 
     val renderer = remember(viewModel) { GlWorldRenderer(viewModel.simulation) }
     var glSurfaceView by remember { mutableStateOf<GLSurfaceView?>(null) }
@@ -176,6 +222,7 @@ private fun ZoneZeroGameHost(
             val st = profile.settingsObj()
             renderer.fpsCap = st.fpsCap
             renderer.graphicsQuality = st.graphicsQuality
+            renderer.graphicsStyle = st.graphicsStyle
             renderer.lobbyPreview = viewModel.currentLobbyPreview(profile)
         }
         renderer.isMatchMode = inMatch && !isEditingHud
@@ -202,6 +249,9 @@ private fun ZoneZeroGameHost(
                 isEditingHud = isEditingHud,
                 isPaused = isPaused,
                 coinsAwarded = coinsAwarded,
+                xpAwarded = xpAwarded,
+                zzcAwarded = zzcAwarded,
+                levelUpTo = levelUpTo,
                 onPause = { viewModel.pauseMatch() },
                 onResume = { viewModel.resumeMatch() },
                 onExitToLobby = { viewModel.exitMatchToLobby() },
@@ -222,13 +272,16 @@ private fun ZoneZeroGameHost(
                 onPreviewSkin = { viewModel.previewSkin(it) },
                 onDismissBanner = { viewModel.clearBanner() },
                 onDismissGacha = { viewModel.dismissGachaResult() },
-                onSignOut = if (useLocalStorage) null else {
-                    {
-                        viewModel.exitMatchToLobby()
+                onSignOut = {
+                    viewModel.exitMatchToLobby()
+                    if (useLocalStorage) {
+                        onLocalSignOut?.invoke()
+                    } else {
                         signOutUser(credentialManager, scope)
                     }
                 },
-                viewModel = viewModel
+                viewModel = viewModel,
+                billingManager = billingManager
             )
         }
     }

@@ -14,6 +14,9 @@ data class PlayerProfile(
     val userId: String = "",
     val displayName: String = "Player",
     val coins: Long = 500L,
+    val zzc: Long = 0L,
+    val xp: Long = 0L,
+    val friendCode: String = "",
     val materials: Long = 0L,
     val ownedSkins: List<String> = listOf("c0", "w0", "a0"),
     val equippedChar: String = "c0",
@@ -35,13 +38,37 @@ data class PlayerProfile(
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
+    fun accountLevel(): Int = (1 + (xp / 250L).toInt()).coerceIn(1, 100)
+
+    fun xpInCurrentLevel(): Long = xp % 250L
+
+    fun xpProgressFraction(): Float = ((xp % 250L).toFloat() / 250f).coerceIn(0f, 1f)
+
+    fun rankTierTitle(): String = when (accountLevel()) {
+        in 1..4 -> "🥉 برونزي"
+        in 5..9 -> "🥈 فضي"
+        in 10..17 -> "🥇 ذهبي"
+        in 18..27 -> "💠 بلاتيني"
+        in 28..39 -> "💎 ماسي"
+        in 40..54 -> "👑 تاج"
+        in 55..74 -> "⭐ متفوق Ace"
+        else -> "🔥 غازي Conqueror"
+    }
+
+    fun resolvedFriendCode(): String =
+        friendCode.takeIf { it.length in 3..16 } ?: computeFriendCode(userId)
+
     fun settingsObj(): GameSettings = GameSettings(
         aimAssist = (settings["aimAssist"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
         autoFire = ((settings["autoFire"] as? Number)?.toInt() ?: 0) == 1,
         sensitivity = (settings["sensitivity"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
+        adsSensitivity = (settings["adsSensitivity"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
         fpsCap = (settings["fpsCap"] as? Number)?.toInt()?.takeIf { it in listOf(30, 60, 90, 120) } ?: 60,
         showFps = ((settings["showFps"] as? Number)?.toInt() ?: 1) == 1,
-        graphicsQuality = (settings["graphicsQuality"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 2
+        graphicsQuality = (settings["graphicsQuality"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 3,
+        graphicsStyle = (settings["graphicsStyle"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 1,
+        hudStyle = (settings["hudStyle"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 0,
+        soundEnabled = ((settings["soundEnabled"] as? Number)?.toInt() ?: 1) == 1
     )
 
     fun suitCoinCount(suitId: String): Int = (suitCoins[suitId] as? Number)?.toInt() ?: 0
@@ -58,6 +85,12 @@ data class PlayerProfile(
     }.toMap()
 
     companion object {
+        fun computeFriendCode(userId: String): String {
+            val clean = userId.filter { it.isLetterOrDigit() }.uppercase()
+            val suffix = if (clean.length >= 6) clean.take(6) else clean.padEnd(6, '7')
+            return "ZZ$suffix"
+        }
+
         fun defaultSuitMap(): Map<String, Long> =
             GameCatalog.SUIT_SETS.associate { it.id to 0L }
 
@@ -68,9 +101,13 @@ data class PlayerProfile(
             "aimAssist" to 1L,
             "autoFire" to 0L,
             "sensitivity" to 1L,
+            "adsSensitivity" to 1L,
             "fpsCap" to 60L,
             "showFps" to 1L,
-            "graphicsQuality" to 2L
+            "graphicsQuality" to 3L,
+            "graphicsStyle" to 1L,
+            "hudStyle" to 0L,
+            "soundEnabled" to 1L
         )
 
         fun defaultCreateMap(userId: String, displayName: String): Map<String, Any> {
@@ -79,6 +116,9 @@ data class PlayerProfile(
                 "userId" to userId,
                 "displayName" to safeName,
                 "coins" to 500L,
+                "zzc" to 0L,
+                "xp" to 0L,
+                "friendCode" to computeFriendCode(userId),
                 "materials" to 0L,
                 "ownedSkins" to listOf("c0", "w0", "a0"),
                 "equippedChar" to "c0",
@@ -108,17 +148,25 @@ data class GameSettings(
     val aimAssist: Int = 1,
     val autoFire: Boolean = false,
     val sensitivity: Int = 1,
+    val adsSensitivity: Int = 1,
     val fpsCap: Int = 60,
     val showFps: Boolean = true,
-    val graphicsQuality: Int = 2
+    val graphicsQuality: Int = 3,
+    val graphicsStyle: Int = 1,
+    val hudStyle: Int = 0,
+    val soundEnabled: Boolean = true
 ) {
     fun toFirestoreMap(): Map<String, Long> = mapOf(
         "aimAssist" to aimAssist.toLong(),
         "autoFire" to if (autoFire) 1L else 0L,
         "sensitivity" to sensitivity.toLong(),
+        "adsSensitivity" to adsSensitivity.toLong(),
         "fpsCap" to fpsCap.toLong(),
         "showFps" to if (showFps) 1L else 0L,
-        "graphicsQuality" to graphicsQuality.toLong()
+        "graphicsQuality" to graphicsQuality.toLong(),
+        "graphicsStyle" to graphicsStyle.toLong(),
+        "hudStyle" to hudStyle.toLong(),
+        "soundEnabled" to if (soundEnabled) 1L else 0L
     )
 }
 
@@ -137,3 +185,116 @@ data class MatchRecord(
     val weaponUsed: String = "مسدس",
     val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class FriendLookup(
+    val userId: String = "",
+    val friendCode: String = "",
+    val displayName: String = "",
+    val level: Long = 1L,
+    val equippedChar: String = "c0",
+    val totalWins: Long = 0L,
+    val totalKills: Long = 0L,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Friendship(
+    @DocumentId val id: String = "",
+    val users: List<String> = emptyList(),
+    val requesterUid: String = "",
+    val targetUid: String = "",
+    val requesterName: String = "",
+    val targetName: String = "",
+    val requesterCode: String = "",
+    val targetCode: String = "",
+    val status: String = "pending",
+    val roomInviteCode: String = "",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    fun otherUid(myUid: String): String = if (requesterUid == myUid) targetUid else requesterUid
+    fun otherName(myUid: String): String = if (requesterUid == myUid) targetName else requesterName
+    fun otherCode(myUid: String): String = if (requesterUid == myUid) targetCode else requesterCode
+}
+
+@Keep
+@IgnoreExtraProperties
+data class OnlineRoom(
+    @DocumentId val id: String = "",
+    val hostUid: String = "",
+    val hostName: String = "",
+    val roomName: String = "",
+    val mode: String = "classic",
+    val mapIndex: Long = 0L,
+    val fillBots: Boolean = true,
+    val publicRoom: Boolean = true,
+    val maxPlayers: Long = 40L,
+    val playerCount: Long = 1L,
+    val memberUids: List<String> = emptyList(),
+    val status: String = "waiting",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RoomPlayerState(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val charSkinId: String = "c0",
+    val weaponId: Long = 0L,
+    val level: Long = 1L,
+    val ready: Boolean = false,
+    val alive: Boolean = true,
+    val kills: Long = 0L,
+    val x: Double = 150.0,
+    val y: Double = 0.0,
+    val z: Double = 150.0,
+    val yaw: Double = 0.0,
+    val hp: Double = 100.0,
+    val crouching: Boolean = false,
+    val prone: Boolean = false,
+    val firing: Boolean = false,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RoomHitEvent(
+    @DocumentId val id: String = "",
+    val attackerUid: String = "",
+    val attackerName: String = "",
+    val targetUid: String = "",
+    val damage: Long = 0L,
+    val headshot: Boolean = false,
+    val weaponName: String = "",
+    val createdAt: Timestamp? = null
+)
+
+data class ZzcPack(
+    val productId: String,
+    val zzcAmount: Long,
+    val bonusLabel: String,
+    val displayPriceFallback: String
+)
+
+object ZzcCatalog {
+    const val CURRENCY_CODE = "ZC"
+    const val CURRENCY_NAME = "Zero Cash"
+
+    val PACKS = listOf(
+        ZzcPack("zzc_60", 100L, "بداية اقتصادية 🔥", "$0.49"),
+        ZzcPack("zzc_325", 400L, "+60 ZC هدية", "$1.49"),
+        ZzcPack("zzc_660", 900L, "+150 ZC هدية", "$2.99"),
+        ZzcPack("zzc_1800", 2200L, "+400 ZC هدية ⚡", "$6.99"),
+        ZzcPack("zzc_3850", 5000L, "+1100 ZC هدية 💎", "$14.99"),
+        ZzcPack("zzc_8100", 11000L, "+3000 ZC هدية 👑", "$29.99")
+    )
+
+    fun zzcForProduct(productId: String): Long =
+        PACKS.firstOrNull { it.productId == productId }?.zzcAmount ?: 0L
+}

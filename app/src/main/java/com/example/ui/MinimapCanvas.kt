@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.testTag
@@ -30,15 +31,15 @@ fun MinimapCanvas(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val sizeDp = if (expanded) 210.dp else 104.dp
+    val sizeDp = if (expanded) 216.dp else 108.dp
     val mapCfg = GameCatalog.MAPS[snapshot.mapIndex.coerceIn(0, 2)]
     val groundColor = Color(GameCatalog.parseColorInt(mapCfg.groundHex))
 
     Canvas(
         modifier = modifier
             .size(sizeDp)
-            .clip(RoundedCornerShape(10.dp))
-            .border(2.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.5.dp, Color(0xCCFFD15C), RoundedCornerShape(8.dp))
             .clickable { expanded = !expanded }
             .testTag("hud_minimap")
     ) {
@@ -46,11 +47,30 @@ fun MinimapCanvas(
         val k = w / GameCatalog.MAP_SIZE
 
         drawRect(color = groundColor)
+        drawRect(color = Color(0x33000000))
+
+        // Tactical map grid (4x4 sectors)
+        for (g in 1..3) {
+            val pos = w * (g / 4f)
+            drawLine(
+                color = Color.White.copy(alpha = 0.14f),
+                start = Offset(pos, 0f),
+                end = Offset(pos, w),
+                strokeWidth = 1f
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.14f),
+                start = Offset(0f, pos),
+                end = Offset(w, pos),
+                strokeWidth = 1f
+            )
+        }
 
         val textPaint = android.graphics.Paint().apply {
-            color = android.graphics.Color.argb(210, 255, 255, 255)
+            color = android.graphics.Color.argb(230, 255, 255, 255)
             textAlign = android.graphics.Paint.Align.CENTER
-            textSize = if (expanded) 22f else 13f
+            textSize = if (expanded) 22f else 12.5f
+            isFakeBoldText = true
             isAntiAlias = true
         }
 
@@ -62,43 +82,70 @@ fun MinimapCanvas(
                 topLeft = Offset(px - 2.5f, pz - 2.5f),
                 size = Size(5f, 5f)
             )
-            drawContext.canvas.nativeCanvas.drawText(p.name, px, pz - 6f, textPaint)
+            drawContext.canvas.nativeCanvas.drawText(p.name, px, pz - 5f, textPaint)
         }
 
         for (c in snapshot.cars) {
             drawRect(
-                color = Color(0xFFFFDD33),
-                topLeft = Offset(c.x * k - 2f, c.z * k - 2f),
-                size = Size(4f, 4f)
+                color = Color(0xFFFFD84D),
+                topLeft = Offset(c.x * k - 2.2f, c.z * k - 2.2f),
+                size = Size(4.4f, 4.4f)
             )
         }
 
+        // Air Drop crate icon
+        if (snapshot.supplyDropX != null && snapshot.supplyDropZ != null) {
+            val dx = snapshot.supplyDropX * k
+            val dz = snapshot.supplyDropZ * k
+            drawRect(
+                color = Color(0xFFFF2222),
+                topLeft = Offset(dx - 5f, dz - 5f),
+                size = Size(10f, 10f)
+            )
+            drawRect(
+                color = Color(0xFF1F7AFF),
+                topLeft = Offset(dx - 5f, dz - 5f),
+                size = Size(10f, 4f)
+            )
+            drawRect(
+                color = Color.White,
+                topLeft = Offset(dx - 5f, dz - 5f),
+                size = Size(10f, 10f),
+                style = Stroke(width = 1.3f)
+            )
+        }
+
+        // Electric Blue Zone
         drawCircle(
-            color = Color(0xFF44AAFF),
+            color = Color(0xFF1898FF),
             radius = snapshot.zoneR * k,
             center = Offset(snapshot.zoneX * k, snapshot.zoneZ * k),
-            style = Stroke(width = 2.5f)
+            style = Stroke(width = 2.6f)
         )
 
+        // Next Safe White Circle
         drawCircle(
-            color = Color.White.copy(alpha = 0.85f),
+            color = Color.White.copy(alpha = 0.9f),
             radius = snapshot.targetZoneR * k,
             center = Offset(snapshot.targetZoneX * k, snapshot.targetZoneZ * k),
-            style = Stroke(width = 1.2f)
+            style = Stroke(width = 1.4f)
         )
 
+        // Player directional cone + marker
         val px = snapshot.playerX * k
         val pz = snapshot.playerZ * k
-        drawLine(
-            color = Color(0xFFFF3333),
-            start = Offset(px, pz),
-            end = Offset(px + sin(snapshot.playerYaw) * 14f, pz + cos(snapshot.playerYaw) * 14f),
-            strokeWidth = 3f
-        )
-        drawCircle(
-            color = Color.White,
-            radius = 4.5f,
-            center = Offset(px, pz)
-        )
+        val fx = sin(snapshot.playerYaw)
+        val fz = cos(snapshot.playerYaw)
+        val rx = cos(snapshot.playerYaw)
+        val rz = -sin(snapshot.playerYaw)
+        val conePath = Path().apply {
+            moveTo(px, pz)
+            lineTo(px + fx * 18f + rx * 7f, pz + fz * 18f + rz * 7f)
+            lineTo(px + fx * 18f - rx * 7f, pz + fz * 18f - rz * 7f)
+            close()
+        }
+        drawPath(conePath, color = Color(0x66FFFFFF))
+        drawCircle(color = Color.Black, radius = 5.5f, center = Offset(px, pz))
+        drawCircle(color = Color(0xFFFFC107), radius = 4.0f, center = Offset(px, pz))
     }
 }

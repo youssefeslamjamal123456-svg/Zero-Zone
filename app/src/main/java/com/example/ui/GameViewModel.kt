@@ -3,11 +3,15 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.FriendLookup
+import com.example.data.Friendship
 import com.example.data.GameSettings
-import com.example.data.HudOffset
 import com.example.data.MatchRecord
+import com.example.data.OnlineRoom
 import com.example.data.PlayerDataSource
 import com.example.data.PlayerProfile
+import com.example.data.RoomPlayerState
+import com.example.data.SocialMultiplayerDataSource
 import com.example.engine3d.BattleSimulation
 import com.example.engine3d.LobbyPreviewState
 import com.example.engine3d.MatchConfig
@@ -16,13 +20,19 @@ import com.example.game.SkinItem
 import com.example.game.SkinType
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -30,6 +40,9 @@ import kotlin.random.Random
 
 enum class LobbyTab(val code: String, val title: String) {
     PLAY("p", "🎮 لعب"),
+    ROOMS("r", "🌐 رومات"),
+    FRIENDS("f", "👥 أصدقاء"),
+    ZZC_STORE("z", "⚡ شحن ZC"),
     SKINS("s", "🎽 اسكناتي"),
     SHOP("h", "🛒 المتجر"),
     SUITS("k", "🎁 البدلات"),
@@ -50,13 +63,17 @@ data class GachaResultUi(
     val replayAction: (() -> Unit)? = null
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class GameViewModel(
     private val repository: PlayerDataSource,
+    private val socialRepository: SocialMultiplayerDataSource,
     private val currentUserId: String,
     private val displayName: String
 ) : ViewModel() {
 
     val simulation = BattleSimulation()
+    val isOnlineAvailable: Boolean get() = socialRepository.isOnlineAvailable
+    val myUid: String get() = currentUserId
 
     private val _selectedTab = MutableStateFlow(LobbyTab.PLAY)
     val selectedTab: StateFlow<LobbyTab> = _selectedTab.asStateFlow()
@@ -82,10 +99,33 @@ class GameViewModel(
     private val _isEditingHud = MutableStateFlow(false)
     val isEditingHud: StateFlow<Boolean> = _isEditingHud.asStateFlow()
 
+    private val _isOnlineMode = MutableStateFlow(false)
+    val isOnlineMode: StateFlow<Boolean> = _isOnlineMode.asStateFlow()
+
+    private val _selectedMode = MutableStateFlow("classic")
+    val selectedMode: StateFlow<String> = _selectedMode.asStateFlow()
+
+    private val _activeRoomCode = MutableStateFlow<String?>(null)
+    val activeRoomCode: StateFlow<String?> = _activeRoomCode.asStateFlow()
+
+    private val _foundFriend = MutableStateFlow<FriendLookup?>(null)
+    val foundFriend: StateFlow<FriendLookup?> = _foundFriend.asStateFlow()
+
     private val _matchResultRecorded = MutableStateFlow(false)
     private val _lastCoinsAwarded = MutableStateFlow(0)
     val lastCoinsAwarded: StateFlow<Int> = _lastCoinsAwarded.asStateFlow()
 
+    private val _lastXpAwarded = MutableStateFlow(0)
+    val lastXpAwarded: StateFlow<Int> = _lastXpAwarded.asStateFlow()
+
+    private val _lastZzcAwarded = MutableStateFlow(0)
+    val lastZzcAwarded: StateFlow<Int> = _lastZzcAwarded.asStateFlow()
+
+    private val _lastLevelUpTo = MutableStateFlow<Int?>(null)
+    val lastLevelUpTo: StateFlow<Int?> = _lastLevelUpTo.asStateFlow()
+
+    private var liveSyncJob: Job? = null
+    private var launchedRoomId: String? = null
     private val rng = Random(System.currentTimeMillis())
 
     val profileState: StateFlow<UiState<PlayerProfile>> = repository.observeProfile(currentUserId)
@@ -124,11 +164,40 @@ class GameViewModel(
             initialValue = UiState.Loading
         )
 
+    val openRooms: StateFlow<List<OnlineRoom>> = socialRepository.observeOpenRooms()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val activeRoom: StateFlow<OnlineRoom?> = _activeRoomCode
+        .flatMapLatest { code ->
+            if (code.isNullOrBlank()) flowOf(null) else socialRepository.observeRoom(code)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val roomPlayers: StateFlow<List<RoomPlayerState>> = _activeRoomCode
+        .flatMapLatest { code ->
+            if (code.isNullOrBlank()) flowOf(emptyList()) else socialRepository.observeRoomPlayers(code)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val friendships: StateFlow<List<Friendship>> = socialRepository.observeFriendships(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     init {
         viewModelScope.launch {
             val res = repository.ensureProfileInitialized(currentUserId, displayName)
             res.onFailure {
                 _bannerMessage.value = "تعذر تهيئة الملف الشخصي السحابي: ${it.localizedMessage ?: ""}"
+            }
+        }
+        viewModelScope.launch {
+            activeRoom.collect { room ->
+                if (room != null && room.status == "playing" && !_inMatch.value && launchedRoomId != room.id) {
+                    val profile = (profileState.value as? UiState.Success)?.data
+                    if (profile != null) {
+                        launchedRoomId = room.id
+                        startOnlineRoomMatch(profile, room)
+                    }
+                }
             }
         }
     }
@@ -153,8 +222,25 @@ class GameViewModel(
         _bannerMessage.value = null
     }
 
+    fun showBanner(msg: String) {
+        _bannerMessage.value = msg
+    }
+
     fun dismissGachaResult() {
         _gachaResult.value = null
+    }
+
+    fun setOnlineMode(online: Boolean) {
+        if (online && !isOnlineAvailable) {
+            _bannerMessage.value = "⚠️ اللعب الأونلاين يحتاج تشغيل نسخة Firebase (اضغط Push أو افتح المعاينة السحابية)"
+            _isOnlineMode.value = false
+            return
+        }
+        _isOnlineMode.value = online
+    }
+
+    fun setGameMode(mode: String) {
+        _selectedMode.value = if (mode == "arena") "arena" else "classic"
     }
 
     fun currentLobbyPreview(profile: PlayerProfile): LobbyPreviewState = LobbyPreviewState(
@@ -205,6 +291,54 @@ class GameViewModel(
         )
     }
 
+    fun buyShopSkinWithZzc(profile: PlayerProfile, skin: SkinItem) {
+        if (profile.ownedSkins.contains(skin.id)) return
+        val coinPrice = GameCatalog.SHOP_PRICES[skin.rarity.coerceIn(0, 3)]
+        val zzcCost = max(2L, (coinPrice / 45L))
+        if (profile.zzc < zzcCost) {
+            _bannerMessage.value = "⚡ رصيد ZC مش كفاية (مطلوب $zzcCost ZC)"
+            return
+        }
+        val field = when (skin.type) {
+            SkinType.CHARACTER -> "equippedChar"
+            SkinType.WEAPON -> "equippedWeapon"
+            SkinType.PLANE -> "equippedPlane"
+            SkinType.GRENADE -> "equippedGrenade"
+        }
+        val updatedSkins = (profile.ownedSkins + skin.id).distinct()
+        updateFields(
+            mapOf(
+                "zzc" to profile.zzc - zzcCost,
+                "ownedSkins" to updatedSkins,
+                field to skin.id
+            ),
+            successMsg = "⚡ اشتريت ${skin.name} بـ $zzcCost ZC!"
+        )
+    }
+
+    fun creditPurchasedZzc(amount: Long, label: String) {
+        val latest = (profileState.value as? UiState.Success)?.data ?: return
+        updateFields(
+            mapOf("zzc" to latest.zzc + amount),
+            successMsg = "⚡ تمت إضافة +$amount ZC لحسابك ($label)"
+        )
+    }
+
+    fun exchangeZzcForBundle(profile: PlayerProfile, zzcCost: Long, bonusCoins: Long, bonusMaterials: Long) {
+        if (profile.zzc < zzcCost) {
+            _bannerMessage.value = "⚡ رصيد ZC غير كافٍ — يمكنك شحنه من هذه الصفحة"
+            return
+        }
+        updateFields(
+            mapOf(
+                "zzc" to profile.zzc - zzcCost,
+                "coins" to profile.coins + bonusCoins,
+                "materials" to profile.materials + bonusMaterials
+            ),
+            successMsg = "✅ تم استبدال $zzcCost ZC بـ +$bonusCoins 🪙${if (bonusMaterials > 0) " و +$bonusMaterials 🔩" else ""}"
+        )
+    }
+
     fun openSuitPack(profile: PlayerProfile, suitId: String, count: Int) {
         val cost = if (count == 10) (GameCatalog.SUIT_OPEN_COST * 8.5f).roundToInt().toLong() else GameCatalog.SUIT_OPEN_COST.toLong()
         if (profile.coins < cost) {
@@ -214,7 +348,7 @@ class GameViewModel(
         val items = GameCatalog.suitItems(suitId)
         val findCode = { code: String -> items.first { it.id == "$suitId$code" } }
 
-        var coins = profile.coins - cost
+        val coins = profile.coins - cost
         var mats = profile.materials
         val owned = profile.ownedSkins.toMutableList()
         val pityMap = profile.suitPity.toMutableMap()
@@ -401,10 +535,17 @@ class GameViewModel(
     }
 
     fun startMatch(profile: PlayerProfile) {
-        _matchResultRecorded.value = false
-        _lastCoinsAwarded.value = 0
-        _isPaused.value = false
-        _previewSkinId.value = null
+        if (_isOnlineMode.value && isOnlineAvailable) {
+            quickOnlineMatch(profile)
+            return
+        }
+        startOfflineMatch(profile)
+    }
+
+    fun startOfflineMatch(profile: PlayerProfile) {
+        liveSyncJob?.cancel()
+        _activeRoomCode.value = null
+        resetMatchTrackers()
         val cfg = MatchConfig(
             mapIndex = profile.selectedMap.toInt().coerceIn(0, 2),
             difficulty = profile.selectedDifficulty.toInt().coerceIn(0, 2),
@@ -415,10 +556,219 @@ class GameViewModel(
             planeSkinId = profile.equippedPlane,
             grenadeSkinId = profile.equippedGrenade,
             upgrades = profile.upgradesAsIntMap(),
-            settings = profile.settingsObj()
+            settings = profile.settingsObj(),
+            mode = _selectedMode.value,
+            isOnlineRoom = false,
+            fillBots = true,
+            myUid = currentUserId,
+            myName = profile.displayName
         )
         simulation.startMatch(cfg)
         _inMatch.value = true
+    }
+
+    fun quickOnlineMatch(profile: PlayerProfile) {
+        viewModelScope.launch {
+            val res = socialRepository.quickMatchmaking(
+                profile = profile,
+                mode = _selectedMode.value,
+                mapIndex = profile.selectedMap.toInt().coerceIn(0, 2)
+            )
+            res.onSuccess { code ->
+                launchedRoomId = null
+                _activeRoomCode.value = code
+                _selectedTab.value = LobbyTab.ROOMS
+                _bannerMessage.value = "🌐 دخلت روم البحث السريع ($code) — اضغط ابدأ أو انتظر اللاعبين"
+            }.onFailure {
+                _bannerMessage.value = "⚠️ ${it.localizedMessage ?: "تعذر الدخول للعب الأونلاين"}"
+            }
+        }
+    }
+
+    fun createCustomRoom(
+        profile: PlayerProfile,
+        roomName: String,
+        mode: String,
+        mapIndex: Int,
+        fillBots: Boolean,
+        publicRoom: Boolean,
+        maxPlayers: Int
+    ) {
+        viewModelScope.launch {
+            val res = socialRepository.createRoom(profile, roomName, mode, mapIndex, fillBots, publicRoom, maxPlayers)
+            res.onSuccess { code ->
+                launchedRoomId = null
+                _activeRoomCode.value = code
+                _selectedTab.value = LobbyTab.ROOMS
+                _bannerMessage.value = "🏠 تم إنشاء الروم: $code"
+            }.onFailure {
+                _bannerMessage.value = "⚠️ ${it.localizedMessage ?: "تعذر إنشاء الروم"}"
+            }
+        }
+    }
+
+    fun joinRoomByCode(profile: PlayerProfile, code: String) {
+        viewModelScope.launch {
+            val res = socialRepository.joinRoom(profile, code)
+            res.onSuccess { room ->
+                launchedRoomId = null
+                _activeRoomCode.value = room.id
+                _selectedTab.value = LobbyTab.ROOMS
+                _bannerMessage.value = "✅ انضممت إلى روم ${room.roomName} (${room.id})"
+            }.onFailure {
+                _bannerMessage.value = "⚠️ ${it.localizedMessage ?: "تعذر دخول الروم"}"
+            }
+        }
+    }
+
+    fun toggleRoomReady(currentlyReady: Boolean) {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            socialRepository.setPlayerReady(code, currentUserId, !currentlyReady)
+        }
+    }
+
+    fun hostStartRoom() {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            socialRepository.startRoomMatch(code).onFailure {
+                _bannerMessage.value = "⚠️ ${it.localizedMessage ?: "تعذر بدء الروم"}"
+            }
+        }
+    }
+
+    fun leaveActiveRoom() {
+        val code = _activeRoomCode.value ?: return
+        viewModelScope.launch {
+            socialRepository.leaveRoom(code, currentUserId)
+            _activeRoomCode.value = null
+            launchedRoomId = null
+        }
+    }
+
+    private fun startOnlineRoomMatch(profile: PlayerProfile, room: OnlineRoom) {
+        resetMatchTrackers()
+        val cfg = MatchConfig(
+            mapIndex = room.mapIndex.toInt().coerceIn(0, 2),
+            difficulty = profile.selectedDifficulty.toInt().coerceIn(0, 2),
+            startWeaponId = profile.selectedStartWeapon.toInt().coerceIn(0, 48),
+            perkIndex = profile.selectedPerk.toInt().coerceIn(0, 1),
+            charSkinId = profile.equippedChar,
+            weaponSkinId = profile.equippedWeapon,
+            planeSkinId = profile.equippedPlane,
+            grenadeSkinId = profile.equippedGrenade,
+            upgrades = profile.upgradesAsIntMap(),
+            settings = profile.settingsObj(),
+            mode = room.mode,
+            isOnlineRoom = true,
+            fillBots = room.fillBots,
+            myUid = currentUserId,
+            myName = profile.displayName,
+            roomCode = room.id
+        )
+        simulation.startMatch(cfg)
+        _inMatch.value = true
+        startLiveMultiplayerSync(room.id)
+    }
+
+    private fun startLiveMultiplayerSync(roomCode: String) {
+        liveSyncJob?.cancel()
+        liveSyncJob = viewModelScope.launch {
+            launch {
+                socialRepository.observeRoomPlayers(roomCode).collect { players ->
+                    simulation.syncRemotePlayers(players, currentUserId)
+                }
+            }
+            launch {
+                socialRepository.observeIncomingHits(roomCode, currentUserId).collect { hits ->
+                    simulation.applyIncomingHits(hits)
+                }
+            }
+            while (isActive && _inMatch.value) {
+                val latestProfile = (profileState.value as? UiState.Success)?.data
+                if (latestProfile != null) {
+                    socialRepository.publishPlayerState(
+                        roomCode = roomCode,
+                        profile = latestProfile,
+                        state = simulation.exportLiveSyncPayload()
+                    )
+                    val outgoing = simulation.drainOutgoingHits()
+                    for (hit in outgoing) {
+                        socialRepository.sendPvpHit(
+                            roomCode = roomCode,
+                            attackerUid = currentUserId,
+                            attackerName = latestProfile.displayName,
+                            targetUid = hit.targetUid,
+                            damage = hit.damage,
+                            headshot = hit.headshot,
+                            weaponName = hit.weaponName
+                        )
+                    }
+                }
+                delay(140L)
+            }
+        }
+    }
+
+    fun searchFriendByCode(code: String) {
+        viewModelScope.launch {
+            _foundFriend.value = null
+            val res = socialRepository.lookupFriendByCode(code)
+            res.onSuccess { found ->
+                if (found == null) _bannerMessage.value = "❌ مفيش لاعب بهذا الكود"
+                _foundFriend.value = found
+            }.onFailure {
+                _bannerMessage.value = "⚠️ ${it.localizedMessage ?: "تعذر البحث عن الصديق"}"
+            }
+        }
+    }
+
+    fun sendFriendRequest(profile: PlayerProfile, target: FriendLookup) {
+        viewModelScope.launch {
+            socialRepository.sendFriendRequest(profile, target)
+                .onSuccess {
+                    _foundFriend.value = null
+                    _bannerMessage.value = "✅ تم إرسال طلب الصداقة لـ ${target.displayName}"
+                }
+                .onFailure {
+                    _bannerMessage.value = "⚠️ ${it.localizedMessage ?: "تعذر إرسال الطلب"}"
+                }
+        }
+    }
+
+    fun acceptFriendRequest(pairId: String) {
+        viewModelScope.launch {
+            socialRepository.acceptFriendRequest(pairId)
+                .onSuccess { _bannerMessage.value = "🤝 تم قبول الصداقة" }
+        }
+    }
+
+    fun removeFriendship(pairId: String) {
+        viewModelScope.launch {
+            socialRepository.removeFriendship(pairId)
+        }
+    }
+
+    fun inviteFriendToActiveRoom(pairId: String) {
+        val code = _activeRoomCode.value
+        if (code.isNullOrBlank()) {
+            _bannerMessage.value = "⚠️ ادخل أو أنشئ روم الأول عشان تبعت دعوة"
+            return
+        }
+        viewModelScope.launch {
+            socialRepository.sendRoomInvite(pairId, code)
+                .onSuccess { _bannerMessage.value = "📩 تم إرسال دعوة الروم ($code) لصديقك!" }
+        }
+    }
+
+    private fun resetMatchTrackers() {
+        _matchResultRecorded.value = false
+        _lastCoinsAwarded.value = 0
+        _lastXpAwarded.value = 0
+        _lastZzcAwarded.value = 0
+        _lastLevelUpTo.value = null
+        _isPaused.value = false
+        _previewSkinId.value = null
     }
 
     fun pauseMatch() {
@@ -433,17 +783,39 @@ class GameViewModel(
     }
 
     fun exitMatchToLobby() {
+        liveSyncJob?.cancel()
+        liveSyncJob = null
         simulation.active = false
         simulation.paused = false
         _isPaused.value = false
         _inMatch.value = false
+        val code = _activeRoomCode.value
+        if (code != null) {
+            viewModelScope.launch {
+                socialRepository.leaveRoom(code, currentUserId)
+                _activeRoomCode.value = null
+                launchedRoomId = null
+            }
+        }
     }
 
     fun onMatchFinished(profile: PlayerProfile, kills: Int, rank: Int, won: Boolean, weaponUsed: String) {
         if (_matchResultRecorded.value) return
         _matchResultRecorded.value = true
-        val earned = kills * 15 + (if (won) 250 else 0) + max(0, 40 - rank) * 3 + 30
-        _lastCoinsAwarded.value = earned
+        val earnedCoins = kills * 15 + (if (won) 250 else 0) + max(0, 40 - rank) * 3 + 30
+        val earnedXp = kills * 25 + (if (won) 120 else 35) + max(0, 40 - rank) * 2
+        val oldLevel = profile.accountLevel()
+        val updatedXp = profile.xp + earnedXp.toLong()
+        val newLevel = (1 + (updatedXp / 250L).toInt()).coerceIn(1, 100)
+        val levelsGained = max(0, newLevel - oldLevel)
+        val levelBonusCoins = levelsGained * 250
+        val levelBonusZzc = levelsGained * 10L
+
+        _lastCoinsAwarded.value = earnedCoins + levelBonusCoins
+        _lastXpAwarded.value = earnedXp
+        _lastZzcAwarded.value = levelBonusZzc.toInt()
+        _lastLevelUpTo.value = if (levelsGained > 0) newLevel else null
+
         viewModelScope.launch {
             repository.recordMatchResult(
                 userId = currentUserId,
@@ -452,9 +824,11 @@ class GameViewModel(
                 kills = kills,
                 rank = rank,
                 won = won,
-                coinsEarned = earned,
+                coinsEarned = earnedCoins + levelBonusCoins,
                 weaponUsed = weaponUsed,
-                updatedCoins = profile.coins + earned,
+                updatedCoins = profile.coins + earnedCoins + levelBonusCoins,
+                updatedXp = updatedXp,
+                updatedZzc = profile.zzc + levelBonusZzc,
                 updatedTotalKills = profile.totalKills + kills,
                 updatedTotalWins = profile.totalWins + (if (won) 1L else 0L),
                 updatedTotalMatches = profile.totalMatches + 1L

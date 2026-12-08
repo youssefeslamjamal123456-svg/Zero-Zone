@@ -9,6 +9,66 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+data class LocalAccountSession(
+    val userId: String,
+    val displayName: String,
+    val email: String
+)
+
+object LocalAccountStore {
+    private const val PREFS_NAME = "zone_zero_local_account"
+    private const val KEY_USER_ID = "user_id"
+    private const val KEY_DISPLAY_NAME = "display_name"
+    private const val KEY_EMAIL = "email"
+    private const val KEY_LAST_NAME = "last_name"
+    private const val KEY_LAST_EMAIL = "last_email"
+
+    fun getSavedSession(context: Context): LocalAccountSession? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val uid = prefs.getString(KEY_USER_ID, null)?.takeIf { it.isNotBlank() } ?: return null
+        val name = prefs.getString(KEY_DISPLAY_NAME, null)?.takeIf { it.isNotBlank() } ?: "القائد"
+        val email = prefs.getString(KEY_EMAIL, "") ?: ""
+        return LocalAccountSession(uid, name, email)
+    }
+
+    fun getLastEnteredCredentials(context: Context): Pair<String, String> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val name = prefs.getString(KEY_LAST_NAME, "") ?: ""
+        val email = prefs.getString(KEY_LAST_EMAIL, "") ?: ""
+        return name to email
+    }
+
+    fun saveSession(context: Context, displayName: String, email: String): LocalAccountSession {
+        val cleanName = displayName.trim().ifEmpty {
+            email.trim().substringBefore('@').ifEmpty { "القائد" }
+        }.take(30)
+        val cleanEmail = email.trim().lowercase().take(80)
+        val uid = if (cleanEmail.isNotEmpty()) {
+            "gmail_${cleanEmail.hashCode().toUInt().toString(16)}"
+        } else {
+            "local_${cleanName.hashCode().toUInt().toString(16)}"
+        }
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_USER_ID, uid)
+            .putString(KEY_DISPLAY_NAME, cleanName)
+            .putString(KEY_EMAIL, cleanEmail)
+            .putString(KEY_LAST_NAME, cleanName)
+            .putString(KEY_LAST_EMAIL, cleanEmail)
+            .apply()
+        return LocalAccountSession(uid, cleanName, cleanEmail)
+    }
+
+    fun clearSession(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_USER_ID)
+            .remove(KEY_DISPLAY_NAME)
+            .remove(KEY_EMAIL)
+            .apply()
+    }
+}
+
 interface PlayerDataSource {
     fun observeProfile(userId: String): Flow<PlayerProfile?>
     fun observeMatches(userId: String): Flow<List<MatchRecord>>
@@ -24,6 +84,8 @@ interface PlayerDataSource {
         coinsEarned: Int,
         weaponUsed: String,
         updatedCoins: Long,
+        updatedXp: Long,
+        updatedZzc: Long,
         updatedTotalKills: Long,
         updatedTotalWins: Long,
         updatedTotalMatches: Long
@@ -43,10 +105,10 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
 
     override suspend fun ensureProfileInitialized(userId: String, displayName: String): Result<Unit> {
         val loadedProfile = loadProfile(userId, displayName)
-        val loadedMatches = loadMatches()
+        val loadedMatches = loadMatches(userId)
         profileFlow.value = loadedProfile
         matchesFlow.value = loadedMatches
-        saveProfile(loadedProfile)
+        saveProfile(userId, loadedProfile)
         return Result.success(Unit)
     }
 
@@ -65,6 +127,8 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
                 "equippedPlane" -> updated.copy(equippedPlane = value as? String ?: updated.equippedPlane)
                 "equippedGrenade" -> updated.copy(equippedGrenade = value as? String ?: updated.equippedGrenade)
                 "coins" -> updated.copy(coins = (value as? Number)?.toLong() ?: updated.coins)
+                "zzc" -> updated.copy(zzc = (value as? Number)?.toLong() ?: updated.zzc)
+                "xp" -> updated.copy(xp = (value as? Number)?.toLong() ?: updated.xp)
                 "materials" -> updated.copy(materials = (value as? Number)?.toLong() ?: updated.materials)
                 "ownedSkins" -> {
                     val list = (value as? List<*>)?.mapNotNull { it as? String } ?: updated.ownedSkins
@@ -91,7 +155,7 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
             }
         }
         profileFlow.value = updated
-        saveProfile(updated)
+        saveProfile(userId, updated)
         return Result.success(Unit)
     }
 
@@ -105,6 +169,8 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
         coinsEarned: Int,
         weaponUsed: String,
         updatedCoins: Long,
+        updatedXp: Long,
+        updatedZzc: Long,
         updatedTotalKills: Long,
         updatedTotalWins: Long,
         updatedTotalMatches: Long
@@ -112,6 +178,8 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
         val current = profileFlow.value ?: loadProfile(userId, "القائد")
         val updatedProfile = current.copy(
             coins = updatedCoins.coerceAtLeast(0L),
+            xp = updatedXp.coerceAtLeast(0L),
+            zzc = updatedZzc.coerceAtLeast(0L),
             totalKills = updatedTotalKills.coerceAtLeast(0L),
             totalWins = updatedTotalWins.coerceAtLeast(0L),
             totalMatches = updatedTotalMatches.coerceAtLeast(0L)
@@ -130,8 +198,8 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
         val updatedMatches = (listOf(record) + matchesFlow.value).take(20)
         profileFlow.value = updatedProfile
         matchesFlow.value = updatedMatches
-        saveProfile(updatedProfile)
-        saveMatches(updatedMatches)
+        saveProfile(userId, updatedProfile)
+        saveMatches(userId, updatedMatches)
         return Result.success(Unit)
     }
 
@@ -144,22 +212,30 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
         }.toMap()
     }
 
+    private fun profileKey(userId: String) = "${KEY_PROFILE}_$userId"
+    private fun matchesKey(userId: String) = "${KEY_MATCHES}_$userId"
+
     private fun loadProfile(userId: String, displayName: String): PlayerProfile {
-        val raw = prefs.getString(KEY_PROFILE, null)
+        val raw = prefs.getString(profileKey(userId), null)
+            ?: prefs.getString(KEY_PROFILE, null)
         if (raw.isNullOrBlank()) {
             return PlayerProfile(
                 id = userId,
                 userId = userId,
-                displayName = displayName
+                displayName = displayName,
+                friendCode = PlayerProfile.computeFriendCode(userId)
             )
         }
         return runCatching {
             val obj = JSONObject(raw)
             PlayerProfile(
-                id = obj.optString("userId", userId),
-                userId = obj.optString("userId", userId),
-                displayName = obj.optString("displayName", displayName),
+                id = userId,
+                userId = userId,
+                displayName = displayName.ifBlank { obj.optString("displayName", "القائد") },
                 coins = obj.optLong("coins", 500L),
+                zzc = obj.optLong("zzc", 0L),
+                xp = obj.optLong("xp", 0L),
+                friendCode = obj.optString("friendCode", PlayerProfile.computeFriendCode(userId)),
                 materials = obj.optLong("materials", 0L),
                 ownedSkins = obj.optJSONArray("ownedSkins")?.let { arr ->
                     List(arr.length()) { idx -> arr.optString(idx) }.filter { it.isNotBlank() }
@@ -182,15 +258,23 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
                 totalMatches = obj.optLong("totalMatches", 0L)
             )
         }.getOrElse {
-            PlayerProfile(id = userId, userId = userId, displayName = displayName)
+            PlayerProfile(
+                id = userId,
+                userId = userId,
+                displayName = displayName,
+                friendCode = PlayerProfile.computeFriendCode(userId)
+            )
         }
     }
 
-    private fun saveProfile(profile: PlayerProfile) {
+    private fun saveProfile(userId: String, profile: PlayerProfile) {
         val obj = JSONObject().apply {
             put("userId", profile.userId)
             put("displayName", profile.displayName)
             put("coins", profile.coins)
+            put("zzc", profile.zzc)
+            put("xp", profile.xp)
+            put("friendCode", profile.resolvedFriendCode())
             put("materials", profile.materials)
             put("ownedSkins", JSONArray(profile.ownedSkins))
             put("equippedChar", profile.equippedChar)
@@ -217,11 +301,13 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
             put("totalWins", profile.totalWins)
             put("totalMatches", profile.totalMatches)
         }
-        prefs.edit().putString(KEY_PROFILE, obj.toString()).apply()
+        prefs.edit().putString(profileKey(userId), obj.toString()).apply()
     }
 
-    private fun loadMatches(): List<MatchRecord> {
-        val raw = prefs.getString(KEY_MATCHES, null) ?: return emptyList()
+    private fun loadMatches(userId: String): List<MatchRecord> {
+        val raw = prefs.getString(matchesKey(userId), null)
+            ?: prefs.getString(KEY_MATCHES, null)
+            ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             List(arr.length()) { idx ->
@@ -241,7 +327,7 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
         }.getOrElse { emptyList() }
     }
 
-    private fun saveMatches(matches: List<MatchRecord>) {
+    private fun saveMatches(userId: String, matches: List<MatchRecord>) {
         val arr = JSONArray()
         matches.forEach { m ->
             arr.put(JSONObject().apply {
@@ -256,7 +342,7 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
                 put("createdSec", m.createdAt?.seconds ?: 0L)
             })
         }
-        prefs.edit().putString(KEY_MATCHES, arr.toString()).apply()
+        prefs.edit().putString(matchesKey(userId), arr.toString()).apply()
     }
 
     private fun readLongMap(obj: JSONObject?): Map<String, Long> {

@@ -38,9 +38,9 @@ object MeshBuilder {
         } else {
             val ux = bx - ax; val uy = by - ay; val uz = bz - az
             val vx = cx - ax; val vy = cy - ay; val vz = cz - az
-            var rx = uy * vz - uz * vy
-            var ry = uz * vx - ux * vz
-            var rz = ux * vy - uy * vx
+            val rx = uy * vz - uz * vy
+            val ry = uz * vx - ux * vz
+            val rz = ux * vy - uy * vx
             val len = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
             fnx = rx / len; fny = ry / len; fnz = rz / len
         }
@@ -49,27 +49,32 @@ object MeshBuilder {
         add(cx); add(cy); add(cz); add(fnx); add(fny); add(fnz); add(cu); add(cv)
     }
 
+    private fun MutableList<Float>.pushSmoothVert(
+        x: Float, y: Float, z: Float,
+        nx: Float, ny: Float, nz: Float,
+        u: Float, v: Float
+    ) {
+        val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-5f)
+        add(x); add(y); add(z)
+        add(nx / len); add(ny / len); add(nz / len)
+        add(u); add(v)
+    }
+
     fun box(w: Float, h: Float, d: Float): GlMesh {
         val x = w * 0.5f
         val y = h * 0.5f
         val z = d * 0.5f
         val v = ArrayList<Float>(36 * FLOATS_PER_VERTEX)
-        // Front (+Z)
         v.pushTri(-x, -y, z, 0f, 1f, x, -y, z, 1f, 1f, x, y, z, 1f, 0f, 0f, 0f, 1f)
         v.pushTri(-x, -y, z, 0f, 1f, x, y, z, 1f, 0f, -x, y, z, 0f, 0f, 0f, 0f, 1f)
-        // Back (-Z)
         v.pushTri(x, -y, -z, 0f, 1f, -x, -y, -z, 1f, 1f, -x, y, -z, 1f, 0f, 0f, 0f, -1f)
         v.pushTri(x, -y, -z, 0f, 1f, -x, y, -z, 1f, 0f, x, y, -z, 0f, 0f, 0f, 0f, -1f)
-        // Right (+X)
         v.pushTri(x, -y, z, 0f, 1f, x, -y, -z, 1f, 1f, x, y, -z, 1f, 0f, 1f, 0f, 0f)
         v.pushTri(x, -y, z, 0f, 1f, x, y, -z, 1f, 0f, x, y, z, 0f, 0f, 1f, 0f, 0f)
-        // Left (-X)
         v.pushTri(-x, -y, -z, 0f, 1f, -x, -y, z, 1f, 1f, -x, y, z, 1f, 0f, -1f, 0f, 0f)
         v.pushTri(-x, -y, -z, 0f, 1f, -x, y, z, 1f, 0f, -x, y, -z, 0f, 0f, -1f, 0f, 0f)
-        // Top (+Y)
         v.pushTri(-x, y, z, 0f, 1f, x, y, z, 1f, 1f, x, y, -z, 1f, 0f, 0f, 1f, 0f)
         v.pushTri(-x, y, z, 0f, 1f, x, y, -z, 1f, 0f, -x, y, -z, 0f, 0f, 0f, 1f, 0f)
-        // Bottom (-Y)
         v.pushTri(-x, -y, -z, 0f, 1f, x, -y, -z, 1f, 1f, x, -y, z, 1f, 0f, 0f, -1f, 0f)
         v.pushTri(-x, -y, -z, 0f, 1f, x, -y, z, 1f, 0f, -x, -y, z, 0f, 0f, 0f, -1f, 0f)
         return toBuffer(v.toFloatArray())
@@ -84,6 +89,22 @@ object MeshBuilder {
         return toBuffer(v.toFloatArray())
     }
 
+    fun disc(radius: Float, segments: Int = 18): GlMesh {
+        val v = ArrayList<Float>(segments * 3 * FLOATS_PER_VERTEX)
+        val step = (2.0 * PI / segments).toFloat()
+        for (i in 0 until segments) {
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            v.pushTri(
+                0f, 0f, 0f, 0.5f, 0.5f,
+                cos(a0) * radius, 0f, sin(a0) * radius, 0.5f + 0.5f * cos(a0), 0.5f + 0.5f * sin(a0),
+                cos(a1) * radius, 0f, sin(a1) * radius, 0.5f + 0.5f * cos(a1), 0.5f + 0.5f * sin(a1),
+                0f, 1f, 0f
+            )
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
     fun cone(radius: Float, height: Float, segments: Int = 8): GlMesh =
         cylinder(0f, radius, height, segments, openEnded = false)
 
@@ -92,11 +113,13 @@ object MeshBuilder {
         radiusBottom: Float,
         height: Float,
         segments: Int = 10,
-        openEnded: Boolean = false
+        openEnded: Boolean = false,
+        smoothSides: Boolean = false
     ): GlMesh {
         val halfH = height * 0.5f
         val v = ArrayList<Float>(segments * 12 * FLOATS_PER_VERTEX)
         val step = (2.0 * PI / segments).toFloat()
+        val slopeY = if (height > 0.001f) (radiusBottom - radiusTop) / height else 0f
         for (i in 0 until segments) {
             val a0 = i * step
             val a1 = (i + 1) * step
@@ -110,11 +133,24 @@ object MeshBuilder {
             val x0b = c0 * radiusBottom; val z0b = s0 * radiusBottom
             val x1b = c1 * radiusBottom; val z1b = s1 * radiusBottom
 
-            if (radiusBottom > 0f) {
-                v.pushTri(x0b, -halfH, z0b, u0, 1f, x1b, -halfH, z1b, u1, 1f, x1t, halfH, z1t, u1, 0f)
-            }
-            if (radiusTop > 0f) {
-                v.pushTri(x0b, -halfH, z0b, u0, 1f, x1t, halfH, z1t, u1, 0f, x0t, halfH, z0t, u0, 0f)
+            if (smoothSides) {
+                if (radiusBottom > 0f) {
+                    v.pushSmoothVert(x0b, -halfH, z0b, c0, slopeY, s0, u0, 1f)
+                    v.pushSmoothVert(x1b, -halfH, z1b, c1, slopeY, s1, u1, 1f)
+                    v.pushSmoothVert(x1t, halfH, z1t, c1, slopeY, s1, u1, 0f)
+                }
+                if (radiusTop > 0f) {
+                    v.pushSmoothVert(x0b, -halfH, z0b, c0, slopeY, s0, u0, 1f)
+                    v.pushSmoothVert(x1t, halfH, z1t, c1, slopeY, s1, u1, 0f)
+                    v.pushSmoothVert(x0t, halfH, z0t, c0, slopeY, s0, u0, 0f)
+                }
+            } else {
+                if (radiusBottom > 0f) {
+                    v.pushTri(x0b, -halfH, z0b, u0, 1f, x1b, -halfH, z1b, u1, 1f, x1t, halfH, z1t, u1, 0f)
+                }
+                if (radiusTop > 0f) {
+                    v.pushTri(x0b, -halfH, z0b, u0, 1f, x1t, halfH, z1t, u1, 0f, x0t, halfH, z0t, u0, 0f)
+                }
             }
             if (!openEnded) {
                 if (radiusTop > 0f) {
@@ -130,9 +166,10 @@ object MeshBuilder {
 
     fun sphere(
         radius: Float,
-        rings: Int = 8,
-        sectors: Int = 12,
-        thetaLength: Float = PI.toFloat()
+        rings: Int = 10,
+        sectors: Int = 14,
+        thetaLength: Float = PI.toFloat(),
+        smoothNormals: Boolean = true
     ): GlMesh {
         val v = ArrayList<Float>(rings * sectors * 6 * FLOATS_PER_VERTEX)
         for (r in 0 until rings) {
@@ -140,20 +177,37 @@ object MeshBuilder {
             val t1 = ((r + 1).toFloat() / rings) * thetaLength
             val y0 = cos(t0) * radius; val sin0 = sin(t0)
             val y1 = cos(t1) * radius; val sin1 = sin(t1)
+            val ny0 = cos(t0); val ny1 = cos(t1)
             for (s in 0 until sectors) {
                 val p0 = (s.toFloat() / sectors) * (2f * PI.toFloat())
                 val p1 = ((s + 1).toFloat() / sectors) * (2f * PI.toFloat())
-                val ax = sin0 * cos(p0) * radius; val az = sin0 * sin(p0) * radius
-                val bx = sin1 * cos(p0) * radius; val bz = sin1 * sin(p0) * radius
-                val cx = sin1 * cos(p1) * radius; val cz = sin1 * sin(p1) * radius
-                val dx = sin0 * cos(p1) * radius; val dz = sin0 * sin(p1) * radius
+                val c0 = cos(p0); val s0 = sin(p0)
+                val c1 = cos(p1); val s1 = sin(p1)
+                val ax = sin0 * c0 * radius; val az = sin0 * s0 * radius
+                val bx = sin1 * c0 * radius; val bz = sin1 * s0 * radius
+                val cx = sin1 * c1 * radius; val cz = sin1 * s1 * radius
+                val dx = sin0 * c1 * radius; val dz = sin0 * s1 * radius
                 val u0 = s.toFloat() / sectors; val u1 = (s + 1).toFloat() / sectors
                 val v0 = r.toFloat() / rings; val v1 = (r + 1).toFloat() / rings
-                if (r > 0) {
-                    v.pushTri(ax, y0, az, u0, v0, bx, y1, bz, u0, v1, dx, y0, dz, u1, v0)
-                }
-                if (r < rings - 1 || thetaLength < PI.toFloat() - 0.05f) {
-                    v.pushTri(bx, y1, bz, u0, v1, cx, y1, cz, u1, v1, dx, y0, dz, u1, v0)
+
+                if (smoothNormals) {
+                    if (r > 0) {
+                        v.pushSmoothVert(ax, y0, az, sin0 * c0, ny0, sin0 * s0, u0, v0)
+                        v.pushSmoothVert(bx, y1, bz, sin1 * c0, ny1, sin1 * s0, u0, v1)
+                        v.pushSmoothVert(dx, y0, dz, sin0 * c1, ny0, sin0 * s1, u1, v0)
+                    }
+                    if (r < rings - 1 || thetaLength < PI.toFloat() - 0.05f) {
+                        v.pushSmoothVert(bx, y1, bz, sin1 * c0, ny1, sin1 * s0, u0, v1)
+                        v.pushSmoothVert(cx, y1, cz, sin1 * c1, ny1, sin1 * s1, u1, v1)
+                        v.pushSmoothVert(dx, y0, dz, sin0 * c1, ny0, sin0 * s1, u1, v0)
+                    }
+                } else {
+                    if (r > 0) {
+                        v.pushTri(ax, y0, az, u0, v0, bx, y1, bz, u0, v1, dx, y0, dz, u1, v0)
+                    }
+                    if (r < rings - 1 || thetaLength < PI.toFloat() - 0.05f) {
+                        v.pushTri(bx, y1, bz, u0, v1, cx, y1, cz, u1, v1, dx, y0, dz, u1, v0)
+                    }
                 }
             }
         }
