@@ -71,11 +71,12 @@ data class Obstacle(
     val z: Float,
     val r: Float,
     val h: Float,
-    val kind: Int, // 0=tree, 1=rock, 2=building
+    val kind: Int, // 0=tree, 1=rock, 2=building, 3=container, 4=sandbag barrier, 5=watchtower, 6=wild bush
     val colorHex: String,
     val rotY: Float = 0f,
     val rotX: Float = 0f,
-    val width: Float = 0f
+    val width: Float = 0f,
+    val y: Float = 0f
 )
 
 data class MountainProp(val x: Float, val z: Float, val r: Float, val h: Float)
@@ -163,7 +164,9 @@ data class Combatant(
     var x: Float,
     var y: Float,
     var z: Float,
+    var vx: Float = 0f,
     var vy: Float = 0f,
+    var vz: Float = 0f,
     var yaw: Float = 0f,
     var hp: Float = 100f,
     var weaponId: Int = 0,
@@ -186,6 +189,9 @@ data class Combatant(
     var walkPhase: Float = 0f,
     var moveSpeed: Float = 0f,
     var leanAmount: Float = 0f,
+    var stanceHeight: Float = 1.72f,
+    var landingDip: Float = 0f,
+    var hitFlinch: Float = 0f,
     var prevX: Float = x,
     var prevZ: Float = z,
     var kick: Float = 0f,
@@ -481,9 +487,9 @@ class BattleSimulation {
             val map = GameCatalog.MAPS[cfg.mapIndex.coerceIn(0, 2)]
             val df = cfg.difficulty.coerceIn(0, 2)
 
-            obstacles = ArrayList(260)
-            mountains = ArrayList(30)
-            grass = ArrayList(2500)
+            obstacles = ArrayList(420)
+            mountains = ArrayList(34)
+            grass = ArrayList(3400)
             cars = ArrayList(12)
             loot = ArrayList(290)
             bots = ArrayList(40)
@@ -529,63 +535,120 @@ class BattleSimulation {
             emptyClickCooldown = 0f
             camFov = 70f
 
-            for (i in 0 until 2500) {
+            val mapIdx = cfg.mapIndex.coerceIn(0, 2)
+            fun isNearRoad(x: Float, z: Float): Boolean = abs(x - 150f) < 5.5f || abs(z - 150f) < 5.5f
+
+            for (i in 0 until 3400) {
+                val gx = r(4f, mapSize - 4f)
+                val gz = r(4f, mapSize - 4f)
+                if (isNearRoad(gx, gz) || TerrainField.isWaterAt(gx, gz, mapIdx)) continue
                 grass.add(
                     GrassProp(
-                        x = r(0f, mapSize),
-                        z = r(0f, mapSize),
-                        scale = r(0.6f, 1.6f),
-                        rx = r(-0.2f, 0.2f),
+                        x = gx,
+                        z = gz,
+                        scale = r(0.75f, 1.55f),
+                        rx = r(-0.14f, 0.14f),
                         ry = r(0f, 6.28f),
-                        rz = r(-0.2f, 0.2f)
+                        rz = r(-0.14f, 0.14f)
                     )
                 )
             }
 
-            for (i in 0 until 30) {
-                val a = i / 30f * 6.28318f
-                val d = mapSize * 0.78f + r(0f, 40f)
-                val h = r(40f, 95f)
+            for (i in 0 until 34) {
+                val a = i / 34f * 6.28318f
+                val d = mapSize * 0.78f + r(0f, 38f)
+                val h = r(44f, 102f)
                 mountains.add(
                     MountainProp(
                         x = mapSize * 0.5f + cos(a) * d,
                         z = mapSize * 0.5f + sin(a) * d,
-                        r = r(30f, 55f),
+                        r = r(30f, 56f),
                         h = h
                     )
                 )
             }
 
-            val treeProb = floatArrayOf(0.7f, 0.4f, 0.5f)[cfg.mapIndex.coerceIn(0, 2)]
-            for (i in 0 until 200) {
-                val x = r(5f, mapSize - 5f)
-                val z = r(5f, mapSize - 5f)
+            val treeProb = floatArrayOf(0.68f, 0.36f, 0.50f)[mapIdx]
+            for (i in 0 until 210) {
+                val x = r(6f, mapSize - 6f)
+                val z = r(6f, mapSize - 6f)
+                if (isNearRoad(x, z) || TerrainField.isWaterAt(x, z, mapIdx)) continue
+                val gy = TerrainField.heightAt(x, z, mapIdx)
                 if (rng.nextFloat() < treeProb) {
-                    obstacles.add(Obstacle(x, z, 1.2f, 6f, 0, map.treeFoliageHex))
+                    obstacles.add(Obstacle(x, z, 1.1f, 6.2f, 0, map.treeFoliageHex, rotY = r(0f, 6.28f), y = gy))
                 } else {
-                    val rad = r(1.2f, 2.6f)
-                    obstacles.add(Obstacle(x, z, rad, rad * 1.6f, 1, map.rockHex, rotY = r(0f, 3f), rotX = r(0f, 3f)))
+                    val rad = r(1.3f, 2.7f)
+                    obstacles.add(Obstacle(x, z, rad, rad * 1.55f, 1, map.rockHex, rotY = r(0f, 3f), rotX = r(0f, 3f), y = gy))
                 }
             }
 
+            // Dense wild shrubs for stealth & realistic foliage cover
+            for (i in 0 until 95) {
+                val x = r(8f, mapSize - 8f)
+                val z = r(8f, mapSize - 8f)
+                if (isNearRoad(x, z) || TerrainField.isWaterAt(x, z, mapIdx)) continue
+                val gy = TerrainField.heightAt(x, z, mapIdx)
+                obstacles.add(Obstacle(x, z, 0.25f, 1.4f, 6, map.treeFoliageHex, rotY = r(0f, 6.28f), width = r(1.1f, 1.7f), y = gy))
+            }
+
             val bColors = arrayOf("#b4aa9a", "#929498", "#ba8464", "#828e9c")
+            val containerColors = arrayOf("#964133", "#495843", "#395670", "#7d683b")
             for (place in GameCatalog.MAP_PLACES) {
-                for (i in 0 until 7) {
+                for (i in 0 until 6) {
                     val x = place.x + r(-22f, 22f)
                     val z = place.z + r(-22f, 22f)
-                    val w = r(5.5f, 9.5f)
-                    val h = r(4.5f, 8f)
-                    obstacles.add(Obstacle(x, z, w * 0.6f, h, 2, bColors[i % 4], width = w))
+                    if (isNearRoad(x, z)) continue
+                    val gy = TerrainField.heightAt(x, z, mapIdx)
+                    val w = r(5.5f, 9.2f)
+                    val h = r(4.8f, 8.4f)
+                    obstacles.add(Obstacle(x, z, w * 0.58f, h, 2, bColors[i % 4], width = w, y = gy))
                 }
+                // Military Shipping Containers & Guard Watchtower at each compound
+                val cx = (place.x + r(-18f, 18f)).coerceIn(10f, mapSize - 10f)
+                val cz = (place.z + r(-18f, 18f)).coerceIn(10f, mapSize - 10f)
+                if (!isNearRoad(cx, cz)) {
+                    val cgy = TerrainField.heightAt(cx, cz, mapIdx)
+                    obstacles.add(Obstacle(cx, cz, 2.2f, 2.8f, 3, containerColors[rng.nextInt(4)], rotY = if (rng.nextBoolean()) 0f else 1.57f, width = 6.2f, y = cgy))
+                }
+                val wx = (place.x + r(-16f, 16f)).coerceIn(10f, mapSize - 10f)
+                val wz = (place.z + r(-16f, 16f)).coerceIn(10f, mapSize - 10f)
+                if (!isNearRoad(wx, wz)) {
+                    val wgy = TerrainField.heightAt(wx, wz, mapIdx)
+                    obstacles.add(Obstacle(wx, wz, 1.6f, 6.2f, 5, "#6b543b", width = 3.1f, y = wgy))
+                }
+            }
+
+            // Roadside tactical Sandbag Barricades & Concrete Barriers for realistic gunfights
+            for (i in 0 until 26) {
+                val alongX = i % 2 == 0
+                val bx = if (alongX) r(24f, mapSize - 24f) else (150f + if (rng.nextBoolean()) 6.8f else -6.8f)
+                val bz = if (alongX) (150f + if (rng.nextBoolean()) 6.8f else -6.8f) else r(24f, mapSize - 24f)
+                val bgy = TerrainField.heightAt(bx, bz, mapIdx)
+                obstacles.add(
+                    Obstacle(
+                        x = bx,
+                        z = bz,
+                        r = 1.45f,
+                        h = 1.25f,
+                        kind = 4,
+                        colorHex = if (i % 3 == 0) "#85888a" else "#9c8a66",
+                        rotY = if (alongX) 0f else 1.57f,
+                        width = 3.8f,
+                        y = bgy
+                    )
+                )
             }
 
             val isArena = cfg.mode == "arena"
             val charSkin = GameCatalog.findSkin(cfg.charSkinId)
             val secId = if (cfg.startWeaponId == 0) 6 else 0
+            val startX = if (isArena) 122f else 5f
+            val startZ = if (isArena) 150f else mapSize * 0.5f + r(-60f, 60f)
+            val startY = if (isArena) TerrainField.heightAt(startX, startZ, mapIdx) else 120f
             player = Combatant(
-                x = if (isArena) 122f else 5f,
-                y = if (isArena) 0f else 120f,
-                z = if (isArena) 150f else mapSize * 0.5f + r(-60f, 60f),
+                x = startX,
+                y = startY,
+                z = startZ,
                 yaw = if (isArena) 1.57f else 0f,
                 hp = 100f,
                 weaponId = cfg.startWeaponId,
@@ -616,10 +679,11 @@ class BattleSimulation {
                 val w = if (!isArena && rng.nextFloat() < pistolProb) 0 else 1 + rng.nextInt(48)
                 val bx = if (isArena) (150f + r(-48f, 48f)) else r(5f, mapSize - 5f)
                 val bz = if (isArena) (150f + r(-48f, 48f)) else r(5f, mapSize - 5f)
+                val by = if (isArena) TerrainField.heightAt(bx, bz, mapIdx) else r(50f, 115f)
                 bots.add(
                     Combatant(
                         x = bx,
-                        y = if (isArena) 0f else r(50f, 115f),
+                        y = by,
                         z = bz,
                         weaponId = w,
                         magAmmo = weaponMagSize(w),
@@ -681,8 +745,9 @@ class BattleSimulation {
                 crouchToggled = false
                 return
             }
-            if (drivingCar == null && player.y < 0.05f) {
-                player.vy = 8.5f
+            val groundY = TerrainField.heightAt(player.x, player.z, config.mapIndex)
+            if (drivingCar == null && player.y <= groundY + 0.08f) {
+                player.vy = 8.6f
             }
         }
     }
@@ -940,8 +1005,9 @@ class BattleSimulation {
         val drop = supplyDrop ?: return
         if (!drop.landed) {
             drop.y -= 11f * dt
-            if (drop.y <= 0f) {
-                drop.y = 0f
+            val groundY = TerrainField.heightAt(drop.x, drop.z, config.mapIndex)
+            if (drop.y <= groundY) {
+                drop.y = groundY
                 drop.landed = true
                 addLootLocked(drop.x, drop.z, -3)
             }
@@ -1085,20 +1151,32 @@ class BattleSimulation {
                 if (player.x > mapSize - 10f) dropFromPlaneLocked()
             }
             player.freefalling -> {
-                if (player.y < 35f && !player.parachuteOpen) {
+                val groundY = TerrainField.heightAt(player.x, player.z, config.mapIndex)
+                if (player.y - groundY < 35f && !player.parachuteOpen) {
                     player.parachuteOpen = true
                 }
                 player.y -= (if (player.parachuteOpen) 7f else 45f) * dt
-                if (player.y <= 0f) {
-                    player.y = 0f
+                if (player.y <= groundY) {
+                    player.y = groundY
+                    player.vy = 0f
                     player.freefalling = false
                     player.parachuteOpen = false
+                    player.landingDip = 0.24f
                 }
             }
             else -> {
+                val groundY = TerrainField.heightAt(player.x, player.z, config.mapIndex)
+                val wasAirborne = player.y > groundY + 0.25f
                 player.vy -= 25f * dt
-                player.y = max(0f, player.y + player.vy * dt)
-                if (player.y == 0f) player.vy = 0f
+                player.y += player.vy * dt
+                if (player.y <= groundY) {
+                    if (wasAirborne && player.vy < -3.5f) {
+                        player.landingDip = ((-player.vy) / 28f).coerceIn(0.08f, 0.30f)
+                        enqueueSoundLocked(SfxType.FOOTSTEP)
+                    }
+                    player.y = groundY
+                    player.vy = 0f
+                }
             }
         }
 
@@ -1129,13 +1207,16 @@ class BattleSimulation {
         for (i in bots.indices) {
             val b = bots[i]
             if (b.dead) continue
+            val botGroundY = TerrainField.heightAt(b.x, b.z, config.mapIndex)
             if (b.freefalling) {
-                b.y -= (if (b.y > 30f) 35f else 7f) * dt
-                if (b.y <= 0f) {
-                    b.y = 0f
+                b.y -= (if (b.y - botGroundY > 30f) 35f else 7f) * dt
+                if (b.y <= botGroundY) {
+                    b.y = botGroundY
                     b.freefalling = false
                     b.parachuteOpen = false
                 }
+            } else {
+                b.y = botGroundY
             }
 
             var nearestTarget: Combatant? = null
@@ -1210,7 +1291,8 @@ class BattleSimulation {
             g.vz *= 0.97f
             g.timer -= dt
             if (g.timer <= 0f) {
-                explosions.add(ExplosionFx(g.x, 0.5f, g.z))
+                val exGround = TerrainField.heightAt(g.x, g.z, config.mapIndex)
+                explosions.add(ExplosionFx(g.x, exGround + 0.5f, g.z))
                 enqueueSoundLocked(SfxType.EXPLOSION)
                 val distToPlayer = hypot(player.x - g.x, player.z - g.z)
                 if (distToPlayer < 26f) {
@@ -1275,11 +1357,20 @@ class BattleSimulation {
             e.walkPhase += distMoved * 6.2f
             e.kick = max(0f, e.kick - dt * 1.55f)
             e.muzzleFlashTimer = max(0f, e.muzzleFlashTimer - dt)
+            e.landingDip = max(0f, e.landingDip - dt * 1.6f)
+            e.hitFlinch = max(0f, e.hitFlinch - dt * 2.8f)
+            val targetStance = when {
+                e.prone -> 0.42f
+                e.crouching -> 1.20f
+                else -> 1.72f
+            }
+            e.stanceHeight += (targetStance - e.stanceHeight) * min(1f, dt * 12f)
 
             val stepCycle = (e.walkPhase / PI.toFloat()).toInt()
             if (stepCycle != e.stepIndex) {
                 e.stepIndex = stepCycle
-                if (e.y < 0.2f && !e.freefalling && !e.prone && e.moveSpeed > 2.4f) {
+                val eGroundY = TerrainField.heightAt(e.x, e.z, config.mapIndex)
+                if (e.y < eGroundY + 0.2f && !e.freefalling && !e.prone && e.moveSpeed > 2.4f) {
                     if (isPlayerEntity && drivingCar == null) {
                         enqueueSoundLocked(SfxType.FOOTSTEP)
                     }
@@ -1287,7 +1378,7 @@ class BattleSimulation {
                         spawnParticleLocked(
                             ParticleFx(
                                 x = e.x + r(-0.25f, 0.25f),
-                                y = 0.08f,
+                                y = eGroundY + 0.08f,
                                 z = e.z + r(-0.25f, 0.25f),
                                 vx = r(-0.6f, 0.6f),
                                 vy = r(0.4f, 1.1f),
@@ -1320,13 +1411,14 @@ class BattleSimulation {
             p.y += p.vy * dt
             p.z += p.vz * dt
             p.vy -= p.gravity * dt
-            if (p.kind == 0 && p.y < 0.04f) {
-                p.y = 0.04f
+            val gy = TerrainField.heightAt(p.x, p.z, config.mapIndex)
+            if (p.kind == 0 && p.y < gy + 0.04f) {
+                p.y = gy + 0.04f
                 p.vy = abs(p.vy) * 0.38f
                 p.vx *= 0.62f
                 p.vz *= 0.62f
-            } else if (p.y < 0.02f && p.gravity > 0f) {
-                p.y = 0.02f
+            } else if (p.y < gy + 0.02f && p.gravity > 0f) {
+                p.y = gy + 0.02f
             }
             p.age += dt
             if (p.age >= p.maxAge) particles.removeAt(i)
@@ -1343,14 +1435,16 @@ class BattleSimulation {
             b.life -= dt
             var dead = b.life <= 0f
             var hitObstacle = false
-            if (!dead && b.y <= 0.04f) {
+            val groundY = TerrainField.heightAt(b.x, b.z, config.mapIndex)
+            if (!dead && b.y <= groundY + 0.04f) {
                 dead = true
                 hitObstacle = true
-                b.y = 0.05f
+                b.y = groundY + 0.05f
             }
             if (!dead) {
                 for (o in obstacles) {
-                    if (hypot(b.x - o.x, b.z - o.z) < o.r && b.y <= o.h) {
+                    if (o.kind == 6) continue // bullets pass through leafy shrubs!
+                    if (hypot(b.x - o.x, b.z - o.z) < o.r && b.y >= o.y && b.y <= o.y + o.h) {
                         dead = true
                         hitObstacle = true
                         break
@@ -1366,7 +1460,7 @@ class BattleSimulation {
                     spawnParticleLocked(
                         ParticleFx(
                             x = b.x,
-                            y = b.y.coerceAtLeast(0.08f),
+                            y = b.y.coerceAtLeast(groundY + 0.08f),
                             z = b.z,
                             vx = r(-3.5f, 3.5f),
                             vy = r(1.2f, 4.5f),
@@ -1382,9 +1476,11 @@ class BattleSimulation {
                 }
             }
             if (!dead) {
-                if (!b.ownerIsPlayer && !player.dead && !player.inPlane && player.y < 3f && hypot(b.x - player.x, b.z - player.z) < 0.6f) {
+                val pGround = TerrainField.heightAt(player.x, player.z, config.mapIndex)
+                if (!b.ownerIsPlayer && !player.dead && !player.inPlane && player.y < pGround + 3f && hypot(b.x - player.x, b.z - player.z) < 0.6f) {
                     val dmgMul = if (config.perkIndex == 1) 0.8f else 1f
                     player.hp -= b.damage * dmgMul
+                    player.hitFlinch = 0.22f
                     damageFlash = 0.34f
                     cameraShake = max(cameraShake, 0.22f)
                     enqueueSoundLocked(SfxType.FLESH_HIT)
@@ -1410,10 +1506,12 @@ class BattleSimulation {
                 for (j in bots.indices) {
                     if (!b.ownerIsPlayer && b.ownerBotIndex == j) continue
                     val targetBot = bots[j]
-                    if (!targetBot.dead && targetBot.y < 3f && hypot(b.x - targetBot.x, b.z - targetBot.z) < 0.65f) {
+                    val bGround = TerrainField.heightAt(targetBot.x, targetBot.z, config.mapIndex)
+                    if (!targetBot.dead && targetBot.y < bGround + 3f && hypot(b.x - targetBot.x, b.z - targetBot.z) < 0.65f) {
                         val isHead = b.ownerIsPlayer && (rng.nextFloat() < if (b.headshotBias) 0.42f else 0.22f)
                         val dmg = b.damage * (if (isHead) 1.65f else 1f)
                         targetBot.hp -= dmg
+                        targetBot.hitFlinch = if (isHead) 0.40f else 0.24f
                         dead = true
                         if (hypot(targetBot.x - player.x, targetBot.z - player.z) < 85f) {
                             for (k in 0 until if (isHead) 7 else 4) {
@@ -1543,31 +1641,33 @@ class BattleSimulation {
             else -> 5.5f
         }
         val py = player.y
-        val eyeY = py + when {
-            player.prone -> 0.42f
-            player.crouching -> 1.25f
-            else -> 1.72f
-        }
+        val eyeY = py + player.stanceHeight - player.landingDip * 0.85f
         val lean = leanInput.coerceIn(-1f, 1f) * 1.1f
         val isF1 = (firstPerson || (aiming && spec.scopeType == "s")) && drivingCar == null
         val shakeX = if (cameraShake > 0.005f) sin(matchTime * 65f) * cameraShake * 0.14f else 0f
         val shakeY = if (cameraShake > 0.005f) cos(matchTime * 53f) * cameraShake * 0.11f else 0f
+        val strideBob = if (!player.freefalling && !player.inPlane && drivingCar == null && player.moveSpeed > 2f) {
+            sin(player.walkPhase * 2f) * (if (aiming) 0.01f else 0.032f)
+        } else 0f
 
         if (isF1) {
             camX = player.x + fx * 0.28f + rx * lean + shakeX
-            camY = eyeY + shakeY
+            camY = eyeY + shakeY + strideBob
             camZ = player.z + fz * 0.28f + rz * lean
         } else {
             val shoulderOffset = if (aiming) 0.52f else 0.88f
             val camHeight = py + when {
                 drivingCar != null -> 3.4f
-                player.prone -> 1.2f
-                player.crouching -> 1.85f
-                else -> 2.45f
-            }
+                else -> player.stanceHeight + 0.72f
+            } - player.landingDip * 0.65f
             camX = player.x - fx * dist + rx * (shoulderOffset + lean) + shakeX
-            camY = camHeight + effectivePitch * 3f + shakeY
+            camY = camHeight + effectivePitch * 3f + shakeY + strideBob * 0.5f
             camZ = player.z - fz * dist + rz * (shoulderOffset + lean)
+        }
+        // Keep camera safely above hills behind the player!
+        val camGround = TerrainField.heightAt(camX, camZ, config.mapIndex)
+        if (!player.freefalling && !player.inPlane && camY < camGround + 0.45f) {
+            camY = camGround + 0.45f
         }
         lookAtX = player.x + fx * 20f + rx * lean + shakeX * 0.5f
         lookAtY = (if (isF1) eyeY else 1.5f + py) - effectivePitch * 6.5f + shakeY * 0.5f
@@ -1772,9 +1872,15 @@ class BattleSimulation {
     }
 
     private fun moveEntityLocked(e: Combatant, dx: Float, dz: Float, dt: Float, speed: Float) {
-        e.x = (e.x + dx * speed * dt).coerceIn(1f, mapSize - 1f)
-        e.z = (e.z + dz * speed * dt).coerceIn(1f, mapSize - 1f)
+        val targetVx = dx * speed
+        val targetVz = dz * speed
+        val accel = if (abs(dx) + abs(dz) > 0.05f) min(1f, dt * 10.5f) else min(1f, dt * 13.5f)
+        e.vx += (targetVx - e.vx) * accel
+        e.vz += (targetVz - e.vz) * accel
+        e.x = (e.x + e.vx * dt).coerceIn(1f, mapSize - 1f)
+        e.z = (e.z + e.vz * dt).coerceIn(1f, mapSize - 1f)
         for (o in obstacles) {
+            if (o.kind == 6) continue // players can crouch & walk inside shrubs!
             val ex = e.x - o.x
             val ez = e.z - o.z
             val d = hypot(ex, ez)
@@ -1782,6 +1888,8 @@ class BattleSimulation {
             if (d < minD && d > 0.0001f) {
                 e.x = o.x + (ex / d) * minD
                 e.z = o.z + (ez / d) * minD
+                e.vx *= 0.4f
+                e.vz *= 0.4f
             }
         }
     }

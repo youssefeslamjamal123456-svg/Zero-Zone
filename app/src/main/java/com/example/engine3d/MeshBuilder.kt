@@ -89,6 +89,70 @@ object MeshBuilder {
         return toBuffer(v.toFloatArray())
     }
 
+    /**
+     * Subdivided 3D rolling terrain mesh aligned cleanly to world [0..size] x [0..size].
+     */
+    fun terrainGrid(size: Float, subdivisions: Int = 78, uvRepeat: Float = 68f, mapIndex: Int = 0): GlMesh {
+        val v = ArrayList<Float>(subdivisions * subdivisions * 6 * FLOATS_PER_VERTEX)
+        val cell = size / subdivisions
+        val uvStep = uvRepeat / subdivisions
+        for (gz in 0 until subdivisions) {
+            val z0 = gz * cell
+            val z1 = (gz + 1) * cell
+            val v0 = gz * uvStep
+            val v1 = (gz + 1) * uvStep
+            for (gx in 0 until subdivisions) {
+                val x0 = gx * cell
+                val x1 = (gx + 1) * cell
+                val u0 = gx * uvStep
+                val u1 = (gx + 1) * uvStep
+
+                val y00 = TerrainField.heightAt(x0, z0, mapIndex)
+                val y10 = TerrainField.heightAt(x1, z0, mapIndex)
+                val y01 = TerrainField.heightAt(x0, z1, mapIndex)
+                val y11 = TerrainField.heightAt(x1, z1, mapIndex)
+
+                val n00 = TerrainField.slopeNormal(x0, z0, mapIndex)
+                val n10 = TerrainField.slopeNormal(x1, z0, mapIndex)
+                val n01 = TerrainField.slopeNormal(x0, z1, mapIndex)
+                val n11 = TerrainField.slopeNormal(x1, z1, mapIndex)
+
+                // Triangle 1: (00, 01, 11)
+                v.pushSmoothVert(x0, y00, z0, n00.first, n00.second, n00.third, u0, v0)
+                v.pushSmoothVert(x0, y01, z1, n01.first, n01.second, n01.third, u0, v1)
+                v.pushSmoothVert(x1, y11, z1, n11.first, n11.second, n11.third, u1, v1)
+                // Triangle 2: (00, 11, 10)
+                v.pushSmoothVert(x0, y00, z0, n00.first, n00.second, n00.third, u0, v0)
+                v.pushSmoothVert(x1, y11, z1, n11.first, n11.second, n11.third, u1, v1)
+                v.pushSmoothVert(x1, y10, z0, n10.first, n10.second, n10.third, u1, v0)
+            }
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
+    /**
+     * Crossed 3-plane star grass tuft (base at y=0, tip at y=0.88) for alpha-cutout foliage textures.
+     */
+    fun grassCluster(width: Float = 0.95f, height: Float = 0.78f): GlMesh {
+        val v = ArrayList<Float>(36 * FLOATS_PER_VERTEX)
+        val hw = width * 0.5f
+        val angles = floatArrayOf(0f, (PI / 3.0).toFloat(), (2.0 * PI / 3.0).toFloat())
+        for (a in angles) {
+            val c = cos(a)
+            val s = sin(a)
+            val x0 = -hw * c; val z0 = -hw * s
+            val x1 = hw * c; val z1 = hw * s
+            v.pushSmoothVert(x0, 0f, z0, 0f, 1f, 0f, 0f, 1f)
+            v.pushSmoothVert(x1, 0f, z1, 0f, 1f, 0f, 1f, 1f)
+            v.pushSmoothVert(x1, height, z1, 0f, 1f, 0f, 1f, 0f)
+
+            v.pushSmoothVert(x0, 0f, z0, 0f, 1f, 0f, 0f, 1f)
+            v.pushSmoothVert(x1, height, z1, 0f, 1f, 0f, 1f, 0f)
+            v.pushSmoothVert(x0, height, z0, 0f, 1f, 0f, 0f, 0f)
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
     fun disc(radius: Float, segments: Int = 18): GlMesh {
         val v = ArrayList<Float>(segments * 3 * FLOATS_PER_VERTEX)
         val step = (2.0 * PI / segments).toFloat()

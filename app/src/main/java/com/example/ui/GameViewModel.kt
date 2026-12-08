@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -124,14 +125,22 @@ class GameViewModel(
     private val _lastLevelUpTo = MutableStateFlow<Int?>(null)
     val lastLevelUpTo: StateFlow<Int?> = _lastLevelUpTo.asStateFlow()
 
+    private val _profileInitError = MutableStateFlow<String?>(null)
+
     private var liveSyncJob: Job? = null
     private var launchedRoomId: String? = null
     private val rng = Random(System.currentTimeMillis())
 
-    val profileState: StateFlow<UiState<PlayerProfile>> = repository.observeProfile(currentUserId)
-        .map<PlayerProfile?, UiState<PlayerProfile>> { profile ->
-            if (profile == null) UiState.Loading else UiState.Success(profile)
+    val profileState: StateFlow<UiState<PlayerProfile>> = combine(
+        repository.observeProfile(currentUserId),
+        _profileInitError
+    ) { profile, initErr ->
+        when {
+            profile != null -> UiState.Success(profile)
+            !initErr.isNullOrBlank() -> UiState.Error(initErr)
+            else -> UiState.Loading
         }
+    }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -183,12 +192,7 @@ class GameViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
-        viewModelScope.launch {
-            val res = repository.ensureProfileInitialized(currentUserId, displayName)
-            res.onFailure {
-                _bannerMessage.value = "تعذر تهيئة الملف الشخصي السحابي: ${it.localizedMessage ?: ""}"
-            }
-        }
+        retryProfileInitialization()
         viewModelScope.launch {
             activeRoom.collect { room ->
                 if (room != null && room.status == "playing" && !_inMatch.value && launchedRoomId != room.id) {
@@ -198,6 +202,18 @@ class GameViewModel(
                         startOnlineRoomMatch(profile, room)
                     }
                 }
+            }
+        }
+    }
+
+    fun retryProfileInitialization() {
+        _profileInitError.value = null
+        viewModelScope.launch {
+            val res = repository.ensureProfileInitialized(currentUserId, displayName)
+            res.onFailure {
+                val msg = "تعذر تهيئة الملف الشخصي السحابي: ${it.localizedMessage ?: "تحقق من اتصال الإنترنت"}"
+                _profileInitError.value = msg
+                _bannerMessage.value = msg
             }
         }
     }

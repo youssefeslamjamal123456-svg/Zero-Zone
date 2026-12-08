@@ -92,8 +92,20 @@ fun LobbyScreen(
     ) {
         when (profileState) {
             UiState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     CircularProgressIndicator(color = AmberGold)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("جاري تحميل حساب القائد...", color = Color.White, fontWeight = FontWeight.Bold)
+                    if (onSignOut != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(onClick = onSignOut) {
+                            Text("تغيير الحساب / رجوع", color = Color.White)
+                        }
+                    }
                 }
             }
             is UiState.Error -> {
@@ -108,9 +120,14 @@ fun LobbyScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(profileState.message, color = TacticalCrimson)
-                        if (onSignOut != null) {
-                            Button(onClick = onSignOut) {
-                                Text("تسجيل الخروج")
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { viewModel.retryProfileInitialization() }) {
+                                Text("🔄 إعادة المحاولة")
+                            }
+                            if (onSignOut != null) {
+                                OutlinedButton(onClick = onSignOut) {
+                                    Text("تسجيل الخروج", color = Color.White)
+                                }
                             }
                         }
                     }

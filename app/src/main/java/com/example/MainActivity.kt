@@ -81,9 +81,9 @@ private fun AppRoot() {
     val hasFirebase = remember(context) {
         FirebaseApp.getApps(context).isNotEmpty() && resolveWebClientId(context) != null
     }
+    var localSession by remember { mutableStateOf(LocalAccountStore.getSavedSession(context)) }
 
     if (!hasFirebase) {
-        var localSession by remember { mutableStateOf(LocalAccountStore.getSavedSession(context)) }
         val session = localSession
         if (session == null) {
             AuthScreen(
@@ -119,18 +119,38 @@ private fun AppRoot() {
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            hasFirebase = true,
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-        )
-    } else {
-        key(user.uid) {
-            ZoneZeroGameHost(
-                currentUserId = user.uid,
-                displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Commander",
-                useLocalStorage = false,
-                onLocalSignOut = null
+    val session = localSession
+    when {
+        user != null -> {
+            key(user.uid) {
+                ZoneZeroGameHost(
+                    currentUserId = user.uid,
+                    displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Commander",
+                    useLocalStorage = false,
+                    onLocalSignOut = null
+                )
+            }
+        }
+        session != null -> {
+            key(session.userId) {
+                ZoneZeroGameHost(
+                    currentUserId = session.userId,
+                    displayName = session.displayName,
+                    useLocalStorage = true,
+                    onLocalSignOut = {
+                        LocalAccountStore.clearSession(context)
+                        localSession = null
+                    }
+                )
+            }
+        }
+        else -> {
+            AuthScreen(
+                hasFirebase = true,
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onLocalAuthSuccess = { name, email ->
+                    localSession = LocalAccountStore.saveSession(context, name, email)
+                }
             )
         }
     }

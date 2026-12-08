@@ -3,6 +3,7 @@ package com.example.ui.auth
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import android.util.Patterns
 import androidx.compose.foundation.Image
@@ -85,6 +86,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @SuppressLint("DiscouragedApi")
 fun resolveWebClientId(context: Context): String? {
@@ -122,7 +130,10 @@ fun attemptAutoSignIn(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context, request).credential
+            val activityContext = context.findActivity() ?: context
+            val cred = withTimeoutOrNull(2800L) {
+                credentialManager.getCredential(activityContext, request).credential
+            }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -136,6 +147,20 @@ fun attemptAutoSignIn(
     }
 }
 
+private fun formatArabicAuthError(e: Exception): String {
+    val raw = e.localizedMessage ?: e.message ?: ""
+    val upper = raw.uppercase()
+    return when {
+        upper.contains("28444") || upper.contains("DEVELOPER_ERROR") || upper.contains("DEVELOPER CONSOLE") ->
+            "تعذر التحقق من بصمة التطبيق (SHA-1). لو حمّلت APK من GitHub، ارفع ملف debug.keystore.base64 أو استخدم الدخول المحلي بالأسفل."
+        upper.contains("NO CREDENTIAL") || upper.contains("NOCREDENTIAL") ->
+            "لا يوجد حساب Google مسجل أو جاهز على الجهاز. أضف حساب Google في إعدادات الهاتف أو ادخل محلياً بالأسفل."
+        upper.contains("NETWORK") || upper.contains("TIMEOUT") ->
+            "تعذر الاتصال بالإنترنت أو بخدمات Google Play. تأكد من الشبكة أو العب أوفلاين بالأسفل."
+        else -> "فشل تسجيل الدخول بجوجل: ${raw.ifBlank { "تحقق من اتصال الإنترنت وخدمات Google Play" }}"
+    }
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
@@ -145,11 +170,16 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     if (FirebaseApp.getApps(context).isEmpty()) {
-        onAuthError("إعداد تسجيل الدخول غير مكتمل")
+        onAuthError("ملف ربط السيرفر غير موجود في هذه النسخة — يمكنك الدخول محلياً بالأسفل.")
         return
     }
     val clientId = resolveWebClientId(context) ?: run {
-        onAuthError("إعداد تسجيل الدخول غير مكتمل")
+        onAuthError("معرف تسجيل الدخول غير مكتمل في هذه النسخة — يمكنك الدخول محلياً بالأسفل.")
+        return
+    }
+    val activityContext = context.findActivity()
+    if (activityContext == null) {
+        onAuthError("تعذر فتح نافذة تسجيل الدخول على هذه الشاشة.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -158,7 +188,6 @@ fun onGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val activityContext = context as? Activity ?: context
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
@@ -170,9 +199,32 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
-        } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول")
+        } catch (primaryEx: Exception) {
+            Log.w("Auth", "Primary GetSignInWithGoogleOption failed, trying GetGoogleIdOption fallback", primaryEx)
+            try {
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                val fallbackCred = credentialManager.getCredential(activityContext, fallbackRequest).credential
+                if (fallbackCred is CustomCredential && fallbackCred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(fallbackCred.data).idToken
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                    onAuthSuccess()
+                } else {
+                    onAuthError(formatArabicAuthError(primaryEx))
+                }
+            } catch (cancelEx: GetCredentialCancellationException) {
+                Log.w("Auth", "Fallback Google Sign-In cancelled: ${cancelEx.message}", cancelEx)
+                onAuthCancelled()
+            } catch (fallbackEx: Exception) {
+                Log.e("Auth", "Google Sign-In failed", fallbackEx)
+                onAuthError(formatArabicAuthError(primaryEx))
+            }
         }
     }
 }
@@ -208,26 +260,18 @@ fun AuthScreen(
     val lastCreds = remember(context) { LocalAccountStore.getLastEnteredCredentials(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var checkingAuto by remember { mutableStateOf(hasFirebase) }
+    var showLocalFallback by remember { mutableStateOf(!hasFirebase) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var playerName by remember { mutableStateOf(lastCreds.first) }
     var gmailInput by remember { mutableStateOf(lastCreds.second) }
 
     LaunchedEffect(hasFirebase) {
-        if (!hasFirebase) {
-            checkingAuto = false
-            return@LaunchedEffect
-        }
+        if (!hasFirebase) return@LaunchedEffect
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
-            onAuthSuccess = {
-                checkingAuto = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = {
-                checkingAuto = false
-            },
+            onAuthSuccess = { onAuthSuccess() },
+            onUnauthenticated = {},
             scope = scope
         )
     }
@@ -359,6 +403,7 @@ fun AuthScreen(
                                     onAuthError = { msg ->
                                         isLoading = false
                                         errorMessage = msg
+                                        showLocalFallback = true
                                     },
                                     scope = scope,
                                     onAuthCancelled = {
@@ -366,7 +411,7 @@ fun AuthScreen(
                                     }
                                 )
                             },
-                            enabled = !isLoading && !checkingAuto,
+                            enabled = !isLoading,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = AmberGold,
                                 contentColor = Color(0xFF14120A)
@@ -377,7 +422,7 @@ fun AuthScreen(
                                 .height(52.dp)
                                 .testTag("google_sign_in_button")
                         ) {
-                            if (isLoading || checkingAuto) {
+                            if (isLoading) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
                                     color = Color(0xFF14120A),
@@ -397,7 +442,23 @@ fun AuthScreen(
                                 )
                             }
                         }
-                    } else {
+
+                        if (!showLocalFallback) {
+                            OutlinedButton(
+                                onClick = { showLocalFallback = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                                    .testTag("toggle_offline_login_button")
+                            ) {
+                                Text("أو دخول محلي / أوفلاين بدون جوجل", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    if (!hasFirebase || showLocalFallback) {
                         OutlinedTextField(
                             value = playerName,
                             onValueChange = {
@@ -428,7 +489,7 @@ fun AuthScreen(
                                 gmailInput = it
                                 errorMessage = null
                             },
-                            label = { Text("بريد Gmail لحفظ ملفك") },
+                            label = { Text("بريد Gmail لحفظ ملفك محلياً (اختياري)") },
                             placeholder = { Text("example@gmail.com") },
                             leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = TacticalTeal) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -456,17 +517,16 @@ fun AuthScreen(
                                     val cleanEmail = gmailInput.trim()
                                     val cleanName = playerName.trim()
                                     if (cleanEmail.isNotEmpty() && !Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
-                                        errorMessage = "يرجى إدخال بريد Gmail صحيح أو تركه فارغاً للدخول السريع"
+                                        errorMessage = "يرجى إدخال بريد Gmail صحيح أو تركه فارغاً للدخول كضيف"
                                         return@Button
                                     }
-                                    if (cleanName.isEmpty() && cleanEmail.isEmpty()) {
-                                        errorMessage = "اكتب اسمك أو بريدك للدخول، أو اضغط دخول كضيف"
-                                        return@Button
+                                    val finalName = cleanName.ifEmpty {
+                                        cleanEmail.substringBefore('@').ifEmpty { "القائد" }
                                     }
-                                    onLocalAuthSuccess(cleanName, cleanEmail)
+                                    onLocalAuthSuccess(finalName, cleanEmail)
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = AmberGold,
+                                    containerColor = if (hasFirebase) TacticalTeal else AmberGold,
                                     contentColor = Color(0xFF14120A)
                                 ),
                                 shape = RoundedCornerShape(12.dp),
@@ -477,7 +537,7 @@ fun AuthScreen(
                             ) {
                                 Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.size(6.dp))
-                                Text("دخول بالـ Gmail", fontWeight = FontWeight.ExtraBold)
+                                Text("دخول محلي", fontWeight = FontWeight.ExtraBold)
                             }
 
                             OutlinedButton(

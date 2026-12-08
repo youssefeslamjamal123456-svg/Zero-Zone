@@ -23,107 +23,282 @@ object TextureFactory {
     }
 
     fun createFabricTexture(): Int {
+        val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(232, 232, 228))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Subtle Multicam / ripstop tactical fabric grain + fold creases
+        val rng = Random(77)
+        for (i in 0 until 26) {
+            paint.color = if (i % 2 == 0) Color.argb(18, 45, 48, 38) else Color.argb(14, 255, 255, 250)
+            canvas.drawCircle(rng.nextFloat() * 256f, rng.nextFloat() * 256f, 12f + rng.nextFloat() * 28f, paint)
+        }
+        for (y in 0 until 256 step 4) {
+            paint.color = Color.argb(16, 0, 0, 0)
+            canvas.drawLine(0f, y.toFloat(), 256f, y.toFloat(), paint)
+        }
+        for (x in 0 until 256 step 4) {
+            paint.color = Color.argb(14, 0, 0, 0)
+            canvas.drawLine(x.toFloat(), 0f, x.toFloat(), 256f, paint)
+        }
+        // Subtle cloth fold creases & stitch seams
+        paint.color = Color.argb(26, 20, 20, 18)
+        paint.strokeWidth = 2.2f
+        canvas.drawLine(0f, 128f, 256f, 128f, paint)
+        canvas.drawLine(128f, 0f, 128f, 256f, paint)
+        return uploadBitmap(bmp, repeat = true)
+    }
+
+    fun createSkinTexture(): Int {
         val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(Color.rgb(242, 242, 240))
-        val paint = Paint()
-        for (y in 0 until 128 step 6) {
-            paint.color = Color.argb(16, 0, 0, 0)
-            canvas.drawLine(0f, y.toFloat(), 128f, y.toFloat(), paint)
-        }
-        for (x in 0 until 128 step 6) {
-            paint.color = Color.argb(14, 0, 0, 0)
-            canvas.drawLine(x.toFloat(), 0f, x.toFloat(), 128f, paint)
-        }
-        val rng = Random(77)
-        for (i in 0 until 320) {
-            paint.color = if (rng.nextBoolean()) Color.argb(14, 0, 0, 0) else Color.argb(12, 255, 255, 255)
-            val rx = rng.nextFloat() * 128f
-            val ry = rng.nextFloat() * 128f
-            canvas.drawRect(rx, ry, rx + 2.5f, ry + 2.5f, paint)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, 128f,
+            intArrayOf(Color.rgb(228, 182, 148), Color.rgb(212, 164, 130), Color.rgb(196, 148, 116)),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, 128f, 128f, paint)
+        paint.shader = null
+        val rng = Random(91)
+        for (i in 0 until 240) {
+            paint.color = if (rng.nextBoolean()) Color.argb(10, 110, 62, 38) else Color.argb(9, 255, 224, 198)
+            canvas.drawCircle(rng.nextFloat() * 128f, rng.nextFloat() * 128f, 1.5f + rng.nextFloat() * 2f, paint)
         }
         return uploadBitmap(bmp, repeat = true)
     }
 
     /**
-     * High-detail 256x256 realistic human head UV texture mapped to MeshBuilder.sphere().
-     * Forward (+Z) aligns with u = 0.25 (face center x = 64 on 256px width).
+     * Photorealistic 512x512 human head UV texture mapped to MeshBuilder.sphere().
+     * Forward (+Z) aligns with u = 0.25 (face center x = 128 on 512px width).
      */
     fun createFaceTexture(): Int {
-        val w = 256
-        val h = 256
+        val w = 512
+        val h = 512
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        canvas.drawColor(Color.rgb(218, 170, 136))
+        canvas.drawColor(Color.rgb(212, 164, 130))
 
-        // Natural facial lighting & cheekbone contour around center x=64, y=132
+        // Forehead, nose-bridge & cheekbone warm subsurface lighting around x=128, y=268
         paint.shader = RadialGradient(
-            64f, 134f, 68f,
-            intArrayOf(Color.rgb(236, 192, 158), Color.rgb(214, 166, 132), Color.rgb(180, 134, 102)),
-            floatArrayOf(0f, 0.62f, 1f),
+            128f, 266f, 138f,
+            intArrayOf(Color.rgb(238, 194, 160), Color.rgb(214, 166, 132), Color.rgb(174, 128, 96)),
+            floatArrayOf(0f, 0.60f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawRect(14f, 66f, 114f, 256f, paint)
+        canvas.drawRect(24f, 132f, 232f, 512f, paint)
         paint.shader = null
 
-        // Layered realistic dark hair (crown, sides & back fade)
-        paint.color = Color.rgb(28, 22, 18)
-        canvas.drawRect(0f, 0f, 256f, 78f, paint)
-        canvas.drawRect(108f, 68f, 256f, 186f, paint)
-        canvas.drawRect(0f, 68f, 20f, 186f, paint)
-        paint.color = Color.rgb(52, 42, 36)
-        canvas.drawRect(20f, 74f, 108f, 84f, paint)
+        // Subtle temple & jawline contours
+        paint.color = Color.argb(32, 120, 72, 46)
+        canvas.drawOval(34f, 230f, 72f, 360f, paint)
+        canvas.drawOval(184f, 230f, 222f, 360f, paint)
 
-        // Detailed eyebrows
-        paint.color = Color.rgb(32, 22, 16)
-        paint.strokeWidth = 4.6f
+        // Realistic dark textured hair crown + tapered fade sides & back
+        paint.color = Color.rgb(26, 20, 17)
+        canvas.drawRect(0f, 0f, 512f, 152f, paint)
+        canvas.drawRect(216f, 136f, 512f, 376f, paint)
+        canvas.drawRect(0f, 136f, 40f, 376f, paint)
+        val rng = Random(44)
+        paint.strokeWidth = 2.4f
+        for (i in 0 until 240) {
+            paint.color = if (rng.nextBoolean()) Color.rgb(44, 34, 28) else Color.rgb(18, 14, 12)
+            val hx = rng.nextFloat() * 512f
+            val hy = rng.nextFloat() * 148f
+            canvas.drawLine(hx, hy, hx + rng.nextFloat() * 12f - 6f, hy + 22f, paint)
+        }
+        // Natural hairline fade
+        paint.color = Color.rgb(50, 40, 34)
+        canvas.drawRect(40f, 146f, 216f, 164f, paint)
+
+        // Natural sculpted eyebrows (individual hair feel)
+        paint.color = Color.rgb(30, 21, 16)
+        paint.strokeWidth = 7.5f
         paint.strokeCap = Paint.Cap.ROUND
         paint.style = Paint.Style.STROKE
-        canvas.drawLine(36f, 108f, 56f, 111f, paint)
-        canvas.drawLine(72f, 111f, 92f, 108f, paint)
+        canvas.drawLine(72f, 216f, 114f, 222f, paint)
+        canvas.drawLine(142f, 222f, 184f, 216f, paint)
 
-        // Eye socket ambient occlusion
+        // Deep eye socket shading
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb(65, 98, 58, 36)
-        canvas.drawOval(34f, 112f, 58f, 130f, paint)
-        canvas.drawOval(70f, 112f, 94f, 130f, paint)
+        paint.color = Color.argb(72, 94, 54, 34)
+        canvas.drawOval(68f, 224f, 116f, 260f, paint)
+        canvas.drawOval(140f, 224f, 188f, 260f, paint)
 
-        // Sclera & upper lash shadow
-        paint.color = Color.rgb(242, 240, 236)
-        canvas.drawOval(38f, 116f, 55f, 126f, paint)
-        canvas.drawOval(73f, 116f, 90f, 126f, paint)
+        // Sclera + upper lash crease
+        paint.color = Color.rgb(244, 242, 238)
+        canvas.drawOval(76f, 232f, 111f, 252f, paint)
+        canvas.drawOval(145f, 232f, 180f, 252f, paint)
 
-        // Detailed hazel-brown irises, dark pupils & catchlights
-        paint.color = Color.rgb(66, 46, 30)
-        canvas.drawCircle(46.5f, 121f, 4.4f, paint)
-        canvas.drawCircle(81.5f, 121f, 4.4f, paint)
-        paint.color = Color.rgb(14, 10, 8)
-        canvas.drawCircle(46.5f, 121f, 2.2f, paint)
-        canvas.drawCircle(81.5f, 121f, 2.2f, paint)
-        paint.color = Color.WHITE
-        canvas.drawCircle(48f, 119.5f, 1.1f, paint)
-        canvas.drawCircle(83f, 119.5f, 1.1f, paint)
+        // Detailed hazel-amber iris + dark limbal ring + pupil + catchlights
+        for (ex in floatArrayOf(93.5f, 162.5f)) {
+            paint.color = Color.rgb(42, 28, 18)
+            canvas.drawCircle(ex, 242f, 9.2f, paint)
+            paint.color = Color.rgb(86, 60, 38)
+            canvas.drawCircle(ex, 242f, 7.6f, paint)
+            paint.color = Color.rgb(14, 10, 8)
+            canvas.drawCircle(ex, 242f, 4.2f, paint)
+            paint.color = Color.WHITE
+            canvas.drawCircle(ex + 2.6f, 239.2f, 2.1f, paint)
+        }
+        // Upper eyelid crease lines
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3.2f
+        paint.color = Color.rgb(52, 32, 22)
+        canvas.drawArc(74f, 228f, 113f, 256f, 185f, 170f, false, paint)
+        canvas.drawArc(143f, 228f, 182f, 256f, 185f, 170f, false, paint)
 
-        // Nose bridge highlight & nostrils shadow
-        paint.color = Color.argb(38, 255, 226, 200)
-        canvas.drawRect(62f, 118f, 66f, 146f, paint)
+        // Nose bridge highlight & natural shadow beneath tip
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(44, 255, 228, 202)
+        canvas.drawRect(124f, 236f, 132f, 294f, paint)
         paint.color = Color.argb(95, 110, 62, 40)
-        canvas.drawOval(56f, 146f, 72f, 154f, paint)
+        canvas.drawOval(112f, 292f, 144f, 308f, paint)
 
-        // Tactical 5-o'clock jaw stubble
-        paint.color = Color.argb(46, 34, 26, 22)
-        canvas.drawRect(28f, 162f, 100f, 230f, paint)
+        // Natural 5-o'clock jaw stubble speckles
+        for (i in 0 until 450) {
+            paint.color = Color.argb(38, 30, 22, 18)
+            val sx = 56f + rng.nextFloat() * 144f
+            val sy = 324f + rng.nextFloat() * 136f
+            canvas.drawCircle(sx, sy, 1.3f, paint)
+        }
 
         // Natural lips & expression line
-        paint.color = Color.rgb(154, 94, 80)
-        canvas.drawOval(52f, 168f, 76f, 176f, paint)
+        paint.color = Color.rgb(154, 96, 82)
+        canvas.drawOval(104f, 336f, 152f, 354f, paint)
         paint.color = Color.rgb(88, 46, 38)
-        paint.strokeWidth = 2f
-        canvas.drawLine(52f, 172f, 76f, 172f, paint)
+        paint.strokeWidth = 3.2f
+        canvas.drawLine(104f, 345f, 152f, 345f, paint)
 
         return uploadBitmap(bmp, repeat = false)
+    }
+
+    /**
+     * Lush transparent RGBA wild grass cluster texture with curved blades, root occlusion & varied highlights.
+     */
+    fun createGrassTuftTexture(mapIndex: Int): Int {
+        val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.TRANSPARENT)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rng = Random(mapIndex * 313 + 7)
+
+        for (i in 0 until 38) {
+            val baseX = 16f + rng.nextFloat() * 224f
+            val height = 115f + rng.nextFloat() * 128f
+            val tipX = baseX + (rng.nextFloat() - 0.5f) * 68f
+            val midX = (baseX + tipX) * 0.5f + (rng.nextFloat() - 0.5f) * 26f
+            val halfW = 3.5f + rng.nextFloat() * 5.2f
+
+            val baseCol: Int
+            val tipCol: Int
+            when (mapIndex.coerceIn(0, 2)) {
+                1 -> { // Miramar dry scrub & golden desert reeds
+                    baseCol = Color.rgb(78, 74, 40)
+                    tipCol = Color.rgb(172, 152, 86)
+                }
+                2 -> { // Vikendi pine-olive alpine grass with frost tips
+                    baseCol = Color.rgb(46, 68, 48)
+                    tipCol = Color.rgb(168, 190, 174)
+                }
+                else -> { // Erangel lush meadow olive-emerald grass
+                    baseCol = Color.rgb(34, 68, 28)
+                    tipCol = if (i % 5 == 0) Color.rgb(156, 166, 74) else Color.rgb(94, 152, 54)
+                }
+            }
+
+            paint.shader = LinearGradient(
+                baseX, 256f, tipX, 256f - height,
+                baseCol, tipCol, Shader.TileMode.CLAMP
+            )
+            val blade = Path().apply {
+                moveTo(baseX - halfW, 256f)
+                quadTo(midX - halfW * 0.4f, 256f - height * 0.55f, tipX, 256f - height)
+                quadTo(midX + halfW * 0.4f, 256f - height * 0.55f, baseX + halfW, 256f)
+                close()
+            }
+            canvas.drawPath(blade, paint)
+        }
+        paint.shader = null
+        return uploadBitmap(bmp, repeat = false)
+    }
+
+    fun createRockTexture(): Int {
+        val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(185, 182, 176))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rng = Random(404)
+        for (i in 0 until 900) {
+            paint.color = if (rng.nextBoolean()) Color.argb(28, 40, 38, 36) else Color.argb(24, 240, 238, 230)
+            val rx = rng.nextFloat() * 256f
+            val ry = rng.nextFloat() * 256f
+            canvas.drawOval(rx, ry, rx + 8f + rng.nextFloat() * 14f, ry + 3f + rng.nextFloat() * 6f, paint)
+        }
+        paint.color = Color.argb(40, 30, 28, 26)
+        paint.strokeWidth = 2f
+        for (i in 0 until 18) {
+            val y = rng.nextFloat() * 256f
+            canvas.drawLine(0f, y, 256f, y + rng.nextFloat() * 30f - 15f, paint)
+        }
+        return uploadBitmap(bmp, repeat = true)
+    }
+
+    fun createBarkTexture(): Int {
+        val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(142, 114, 88))
+        val paint = Paint()
+        val rng = Random(515)
+        for (i in 0 until 90) {
+            paint.color = if (rng.nextBoolean()) Color.argb(46, 38, 24, 14) else Color.argb(28, 195, 162, 130)
+            val x = rng.nextFloat() * 128f
+            paint.strokeWidth = 1.5f + rng.nextFloat() * 3f
+            canvas.drawLine(x, 0f, x + rng.nextFloat() * 8f - 4f, 128f, paint)
+        }
+        return uploadBitmap(bmp, repeat = true)
+    }
+
+    fun createAsphaltTexture(): Int {
+        val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(54, 56, 58))
+        val paint = Paint()
+        val rng = Random(616)
+        for (i in 0 until 2200) {
+            paint.color = if (rng.nextBoolean()) Color.argb(26, 20, 20, 20) else Color.argb(20, 140, 142, 146)
+            val x = rng.nextFloat() * 256f
+            val y = rng.nextFloat() * 256f
+            canvas.drawRect(x, y, x + 2.5f, y + 2.5f, paint)
+        }
+        // Subtle road tire wear + yellow dashed center stripe
+        paint.color = Color.argb(28, 30, 32, 34)
+        canvas.drawRect(44f, 0f, 84f, 256f, paint)
+        canvas.drawRect(172f, 0f, 212f, 256f, paint)
+        paint.color = Color.rgb(218, 178, 56)
+        canvas.drawRect(123f, 20f, 133f, 108f, paint)
+        canvas.drawRect(123f, 148f, 133f, 236f, paint)
+        return uploadBitmap(bmp, repeat = true)
+    }
+
+    fun createContainerTexture(): Int {
+        val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(220, 222, 224))
+        val paint = Paint()
+        for (x in 0 until 256 step 16) {
+            paint.color = Color.argb(54, 30, 32, 34)
+            canvas.drawRect(x.toFloat(), 0f, x + 6f, 256f, paint)
+            paint.color = Color.argb(30, 255, 255, 255)
+            canvas.drawRect(x + 6f, 0f, x + 9f, 256f, paint)
+        }
+        paint.color = Color.argb(48, 30, 30, 30)
+        canvas.drawRect(0f, 0f, 256f, 16f, paint)
+        canvas.drawRect(0f, 240f, 256f, 256f, paint)
+        return uploadBitmap(bmp, repeat = true)
     }
 
     fun createBuildingTexture(): Int {
