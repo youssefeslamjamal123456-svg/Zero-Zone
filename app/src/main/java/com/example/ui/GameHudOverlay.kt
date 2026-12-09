@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +38,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +47,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,15 +102,22 @@ fun GameHudOverlay(
     onResume: () -> Unit,
     onExitToLobby: () -> Unit,
     onFinishEdit: () -> Unit,
-    onSaveHudOffset: (String, Float, Float) -> Unit,
+    onSaveHudOffset: (String, Float, Float, Float) -> Unit,
+    onScaleAllHudButtons: (Float, Map<String, Pair<Float, Float>>) -> Unit,
     onMatchFinished: (kills: Int, rank: Int, won: Boolean, weaponUsed: String) -> Unit
 ) {
     var hud by remember { mutableStateOf(HudSnapshot()) }
     var joyCenter by remember { mutableStateOf<Offset?>(null) }
     var joyThumb by remember { mutableStateOf<Offset?>(null) }
+    var showVendingShop by remember { mutableStateOf(false) }
+    var vendingFeedback by remember { mutableStateOf<String?>(null) }
 
     val settings = profile.settingsObj()
     val savedOffsets = profile.hudOffsets()
+    var selectedHudBtnId by remember { mutableStateOf("fb") }
+    var sliderScale by remember(selectedHudBtnId, savedOffsets) {
+        mutableFloatStateOf((savedOffsets[selectedHudBtnId]?.scale ?: 1f).coerceIn(0.65f, 1.65f))
+    }
 
     val soundEngine = remember { SoundEngine() }
     LaunchedEffect(settings.soundEnabled) {
@@ -133,8 +144,22 @@ fun GameHudOverlay(
         }
     }
 
+    LaunchedEffect(vendingFeedback) {
+        if (vendingFeedback != null) {
+            delay(2200L)
+            vendingFeedback = null
+        }
+    }
+
+    LaunchedEffect(hud.nearVendingMachine) {
+        if (!hud.nearVendingMachine && showVendingShop) {
+            showVendingShop = false
+        }
+    }
+
     BackHandler {
-        if (isEditingHud) onFinishEdit()
+        if (showVendingShop) showVendingShop = false
+        else if (isEditingHud) onFinishEdit()
         else if (isPaused) onResume()
         else onPause()
     }
@@ -220,8 +245,41 @@ fun GameHudOverlay(
                     } else Modifier
                 )
         ) {
-            val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
-            val heightPx = with(LocalDensity.current) { maxHeight.toPx() }
+            val density = LocalDensity.current
+            val widthPx = with(density) { maxWidth.toPx() }
+            val heightPx = with(density) { maxHeight.toPx() }
+
+            val defaultFractions = remember(widthPx, heightPx, density) {
+                fun defPos(
+                    size: Dp,
+                    defaultRight: Dp,
+                    defaultBottom: Dp? = null,
+                    defaultTop: Dp? = null,
+                    defaultLeft: Dp? = null
+                ): Pair<Float, Float> {
+                    val sPx = with(density) { size.toPx() }
+                    val dx = if (defaultLeft != null) with(density) { defaultLeft.toPx() } else widthPx - with(density) { defaultRight.toPx() } - sPx
+                    val dy = if (defaultTop != null) with(density) { defaultTop.toPx() } else heightPx - with(density) { (defaultBottom ?: 30.dp).toPx() } - sPx
+                    return (dx / widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f) to (dy / heightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                }
+                mapOf(
+                    "fl" to defPos(64.dp, 0.dp, defaultLeft = 26.dp, defaultTop = 186.dp),
+                    "fb" to defPos(82.dp, 24.dp, defaultBottom = 34.dp),
+                    "sc" to defPos(54.dp, 28.dp, defaultBottom = 130.dp),
+                    "jb" to defPos(54.dp, 122.dp, defaultBottom = 36.dp),
+                    "cb" to defPos(50.dp, 122.dp, defaultBottom = 98.dp),
+                    "pn" to defPos(50.dp, 180.dp, defaultBottom = 36.dp),
+                    "rl" to defPos(50.dp, 28.dp, defaultBottom = 194.dp),
+                    "pl" to defPos(48.dp, 180.dp, defaultBottom = 96.dp),
+                    "pr" to defPos(48.dp, 180.dp, defaultBottom = 152.dp),
+                    "sw" to defPos(48.dp, 88.dp, defaultBottom = 158.dp),
+                    "gr" to defPos(48.dp, 238.dp, defaultBottom = 96.dp),
+                    "vb" to defPos(48.dp, 12.dp, defaultTop = 12.dp),
+                    "cab" to defPos(48.dp, 12.dp, defaultTop = 68.dp),
+                    "ab" to defPos(48.dp, 12.dp, defaultTop = 124.dp),
+                    "gb" to defPos(48.dp, 12.dp, defaultTop = 180.dp)
+                )
+            }
 
             // Red damage vignette
             if (hud.damageFlash > 0.01f) {
@@ -263,7 +321,7 @@ fun GameHudOverlay(
             // PUBG Scope Overlay / Dynamic Crosshair + Hitmarker
             if (hud.aiming && !hud.inPlane && !hud.freefalling && !hud.inCar) {
                 PubgScopeOverlay(
-                    isSniperScope = hud.primaryScopeType == "s",
+                    scopeMode = hud.primaryScopeType,
                     targetLocked = hud.targetLocked
                 )
             } else if (!hud.inPlane) {
@@ -297,6 +355,34 @@ fun GameHudOverlay(
                     HudCounterBadge(label = "ALIVE", value = "${hud.aliveCount}", accent = Color.White)
                     HudCounterBadge(label = "KILLS", value = "${hud.kills}", accent = AmberGold)
                     Surface(
+                        color = Color(0xCC241C08),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                    ) {
+                        Text(
+                            text = "💰 ${hud.matchCoins}",
+                            color = AmberGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (hud.armor > 0.5f) {
+                        Surface(
+                            color = Color(0xCC0D2330),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.border(1.dp, Color(0xFF47C5FB), RoundedCornerShape(6.dp))
+                        ) {
+                            Text(
+                                text = "🛡️ ${hud.armor.roundToInt()}",
+                                color = Color(0xFF5CE1FF),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Surface(
                         color = Color(0xAA0D1410),
                         shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.border(
@@ -312,6 +398,21 @@ fun GameHudOverlay(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
+                    }
+                    if (hud.supplyDropActive) {
+                        Surface(
+                            color = Color(0xCC3B1010),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.border(1.dp, Color(0xFFFF5252), RoundedCornerShape(6.dp))
+                        ) {
+                            Text(
+                                text = if (hud.supplyDropLanded) "🎁 دروب على الأرض!" else "✈️ دروب ينزل 🎁",
+                                color = Color(0xFFFFD84D),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                     if (hud.remotePlayerCount > 0) {
                         Surface(
@@ -366,16 +467,32 @@ fun GameHudOverlay(
                         .align(Alignment.TopEnd)
                         .safeDrawingPadding()
                         .padding(top = 8.dp, end = 78.dp)
-                        .width(178.dp),
+                        .width(214.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     hud.nearbyLoot.forEach { item ->
+                        val cardBorder = when (item.kind) {
+                            -5 -> Color(0xFF44EE77)
+                            -3 -> Color(0xFFFF5252)
+                            -4 -> AmberGold
+                            -6, -7, -8 -> Color(0xFF5CE1FF)
+                            -9, -11 -> Color(0xFFFF9800)
+                            -10 -> Color(0xFFFF6D00)
+                            -12 -> Color(0xFF90A4AE)
+                            else -> AmberGold.copy(alpha = 0.55f)
+                        }
+                        val cardBg = when (item.kind) {
+                            -5 -> Color(0xDC0E2414)
+                            -3 -> Color(0xDC2A1014)
+                            -6, -7, -8 -> Color(0xDC0E1F28)
+                            else -> Color(0xCC111612)
+                        }
                         Surface(
-                            color = Color(0xCC111612),
+                            color = cardBg,
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, AmberGold.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                .border(1.2.dp, cardBorder, RoundedCornerShape(8.dp))
                                 .clickable { sim.pickLoot(item.id) }
                         ) {
                             Text(
@@ -390,7 +507,7 @@ fun GameHudOverlay(
                 }
             }
 
-            // Bottom-Center PUBG Health, Healing Progress, Medkit & Dual Weapon Cards
+            // Bottom-Center PUBG Health, Healing Progress, Vending Shop Prompt & Dual Weapon Cards
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -399,6 +516,25 @@ fun GameHudOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                if (hud.nearVendingMachine && !isEditingHud && !showVendingShop) {
+                    Button(
+                        onClick = { showVendingShop = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF00E5FF),
+                            contentColor = Color(0xFF081418)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .border(1.5.dp, AmberGold, RoundedCornerShape(10.dp))
+                            .testTag("open_vending_shop_button")
+                    ) {
+                        Text(
+                            text = "🛒 افتح ${hud.nearVendingLabel.ifBlank { "ماكينة المعدات" }} (${hud.matchCoins} 💰)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
                 if (hud.statusHint.isNotEmpty()) {
                     Surface(
                         color = Color(0xBA0E1410),
@@ -415,10 +551,12 @@ fun GameHudOverlay(
                     }
                 }
 
-                if (hud.healingProgress > 0f) {
+                if (hud.healingProgress > 0f || hud.boosterProgress > 0f) {
+                    val prog = if (hud.boosterProgress > 0f) hud.boosterProgress else hud.healingProgress
+                    val barCol = if (hud.boosterProgress > 0f) Color(0xFFFF9800) else Color(0xFF42E67C)
                     Box(
                         modifier = Modifier
-                            .width(150.dp)
+                            .width(160.dp)
                             .height(6.dp)
                             .clip(RoundedCornerShape(3.dp))
                             .background(Color(0xAA000000))
@@ -426,15 +564,54 @@ fun GameHudOverlay(
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .fillMaxWidth(hud.healingProgress.coerceIn(0f, 1f))
-                                .background(Color(0xFF42E67C))
+                                .fillMaxWidth(prog.coerceIn(0f, 1f))
+                                .background(barCol)
                         )
                     }
                 }
 
-                // Medkit + Primary/Secondary Weapon Cards
+                // PUBG Armor / Helmet / Backpack & Gun Attachments Row
+                if (!isEditingHud) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PubgGearChip("🪖", hud.helmetLevel)
+                        PubgGearChip("🦺", hud.vestLevel)
+                        PubgGearChip("🎒", hud.backpackLevel)
+                        if (hud.hasCompensator) PubgAttachPill("COMP")
+                        if (hud.hasExtendedMag) PubgAttachPill("MAG+")
+                        if (hud.hasForegrip) PubgAttachPill("GRIP")
+                        // Scope Cycle Chip
+                        val scopeText = when (hud.equippedScope) {
+                            4 -> "8x"
+                            3 -> "4x"
+                            2 -> "2x"
+                            1 -> "RedDot"
+                            else -> "Iron"
+                        }
+                        Surface(
+                            color = Color(0xCC1B2834),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .border(1.dp, Color(0xFF5CE1FF).copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                                .clickable { sim.cycleScope() }
+                                .testTag("hud_scope_cycle_button")
+                        ) {
+                            Text(
+                                text = "🔭 $scopeText",
+                                color = Color(0xFF5CE1FF),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Medkit + Booster + Primary/Secondary Weapon Cards + Throwable Mode
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
@@ -450,11 +627,33 @@ fun GameHudOverlay(
                             .testTag("hud_medkit_button")
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("🩹", fontSize = 14.sp)
+                            Text("🩹", fontSize = 13.sp)
                             Text("x${hud.medkits}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Energy Drink / Painkiller Booster Button
+                    Surface(
+                        color = if (hud.boostersCount > 0) Color(0xCC3B240A) else Color(0xAA141814),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .border(
+                                1.dp,
+                                if (hud.boostersCount > 0) Color(0xFFFF9800) else Color.White.copy(alpha = 0.25f),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable(enabled = !isEditingHud) { sim.useBooster() }
+                            .testTag("hud_booster_button")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("🥤", fontSize = 13.sp)
+                            Text("x${hud.boostersCount}", color = Color(0xFFFFC107), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -512,12 +711,63 @@ fun GameHudOverlay(
                             }
                         }
                     }
+
+                    // Throwable Type Toggle (Frag / Smoke)
+                    Surface(
+                        color = Color(0xCC141B1E),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .border(
+                                1.dp,
+                                if (hud.selectedThrowable == 1) Color(0xFF90CAF9) else Color(0xFFFF8A65),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable(enabled = !isEditingHud) { sim.toggleThrowableType() }
+                            .testTag("hud_throwable_toggle_button")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(if (hud.selectedThrowable == 1) "🌫️" else "💣", fontSize = 13.sp)
+                            Text(
+                                text = "${if (hud.selectedThrowable == 1) hud.smokeCount else hud.fragCount} ⇄",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // PUBG Boost Energy Segmented Bar (above HP Bar)
+                if (!isEditingHud) {
+                    Box(
+                        modifier = Modifier
+                            .width(226.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xAA0C0F0D))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(3.dp))
+                    ) {
+                        val boostFrac = (hud.boost / 100f).coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(boostFrac)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFFF9800), Color(0xFFFFD54F))
+                                    )
+                                )
+                        )
+                    }
                 }
 
                 // PUBG White/Red HP Bar
                 Box(
                     modifier = Modifier
-                        .width(214.dp)
+                        .width(226.dp)
                         .height(14.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(Color(0xAA0C0F0D))
@@ -540,18 +790,81 @@ fun GameHudOverlay(
                 }
             }
 
-            // Edit Mode Done Button
+            // Edit Mode Control Panel (Drag + Individual/Global Button Resize)
             if (isEditingHud) {
-                Button(
-                    onClick = onFinishEdit,
-                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                Surface(
+                    color = Color(0xE0101612),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .safeDrawingPadding()
-                        .padding(top = 10.dp)
-                        .testTag("hud_edit_done_button")
+                        .padding(top = 8.dp)
+                        .width(340.dp)
+                        .border(1.5.dp, AmberGold, RoundedCornerShape(14.dp))
                 ) {
-                    Text("✔ حفظ أماكن الأزرار", fontWeight = FontWeight.ExtraBold)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "🎛️ ${hudButtonDisplayName(selectedHudBtnId)} (${(sliderScale * 100).roundToInt()}%)",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Button(
+                                onClick = onFinishEdit,
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                                modifier = Modifier.testTag("hud_edit_done_button")
+                            ) {
+                                Text("✔ حفظ", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            }
+                        }
+                        Slider(
+                            value = sliderScale,
+                            onValueChange = { sliderScale = it },
+                            valueRange = 0.65f..1.65f,
+                            onValueChangeFinished = {
+                                val existing = savedOffsets[selectedHudBtnId]
+                                val fallback = defaultFractions[selectedHudBtnId] ?: (0.5f to 0.5f)
+                                onSaveHudOffset(
+                                    selectedHudBtnId,
+                                    existing?.x ?: fallback.first,
+                                    existing?.y ?: fallback.second,
+                                    sliderScale
+                                )
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = AmberGold,
+                                activeTrackColor = AmberGold,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.testTag("hud_scale_slider")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "اسحب أي زر لتغيير مكانه أو اضغط عليه لتغيير حجمه",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 9.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = { onScaleAllHudButtons(sliderScale, defaultFractions) },
+                                modifier = Modifier.testTag("hud_scale_all_button")
+                            ) {
+                                Text("تطبيق الحجم للكل", color = Color(0xFF5CE1FF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -567,6 +880,9 @@ fun GameHudOverlay(
                 borderWidth = 2.5.dp,
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["fl"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "fl") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "fl",
+                onSelectForEdit = { selectedHudBtnId = "fl" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -587,6 +903,9 @@ fun GameHudOverlay(
                 borderWidth = 3.dp,
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["fb"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "fb") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "fb",
+                onSelectForEdit = { selectedHudBtnId = "fb" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -606,6 +925,9 @@ fun GameHudOverlay(
                 bgColor = if (hud.aiming) Color(0xCCFFB020) else Color(0x880B100E),
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["sc"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "sc") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "sc",
+                onSelectForEdit = { selectedHudBtnId = "sc" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -622,6 +944,9 @@ fun GameHudOverlay(
                 defaultBottom = 36.dp,
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["jb"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "jb") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "jb",
+                onSelectForEdit = { selectedHudBtnId = "jb" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -639,6 +964,9 @@ fun GameHudOverlay(
                 bgColor = if (hud.crouching) Color(0xCC2A5C2A) else Color(0x880B100E),
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["cb"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "cb") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "cb",
+                onSelectForEdit = { selectedHudBtnId = "cb" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -656,6 +984,9 @@ fun GameHudOverlay(
                 bgColor = if (hud.prone) Color(0xCC2A5C2A) else Color(0x880B100E),
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["pn"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "pn") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "pn",
+                onSelectForEdit = { selectedHudBtnId = "pn" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -673,6 +1004,9 @@ fun GameHudOverlay(
                 bgColor = if (hud.reloading) Color(0xCCFFB020) else Color(0x880B100E),
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["rl"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "rl") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "rl",
+                onSelectForEdit = { selectedHudBtnId = "rl" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -689,6 +1023,9 @@ fun GameHudOverlay(
                 defaultBottom = 96.dp,
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["pl"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "pl") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "pl",
+                onSelectForEdit = { selectedHudBtnId = "pl" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -707,6 +1044,9 @@ fun GameHudOverlay(
                 defaultBottom = 152.dp,
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["pr"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "pr") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "pr",
+                onSelectForEdit = { selectedHudBtnId = "pr" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -725,6 +1065,9 @@ fun GameHudOverlay(
                 defaultBottom = 158.dp,
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["sw"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "sw") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "sw",
+                onSelectForEdit = { selectedHudBtnId = "sw" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -732,15 +1075,23 @@ fun GameHudOverlay(
                 onClick = { sim.swapWeapon() }
             )
 
-            // Grenade
+            // Grenade / Smoke
             HudActionButton(
                 id = "gr",
-                label = if (hud.grenadeCooldown > 0.1f) "${hud.grenadeCooldown.roundToInt()}" else "FRAG",
+                label = when {
+                    hud.grenadeCooldown > 0.1f -> "${hud.grenadeCooldown.roundToInt()}"
+                    hud.selectedThrowable == 1 -> "SMOKE"
+                    else -> "FRAG"
+                },
                 size = 48.dp,
                 defaultRight = 238.dp,
                 defaultBottom = 96.dp,
+                bgColor = if (hud.selectedThrowable == 1) Color(0x88243842) else Color(0x880B100E),
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["gr"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "gr") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "gr",
+                onSelectForEdit = { selectedHudBtnId = "gr" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -758,6 +1109,9 @@ fun GameHudOverlay(
                 bgColor = if (hud.firstPerson) Color(0xCC2A5C2A) else Color(0x880B100E),
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["vb"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "vb") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "vb",
+                onSelectForEdit = { selectedHudBtnId = "vb" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -776,6 +1130,9 @@ fun GameHudOverlay(
                     bgColor = if (hud.inCar) Color(0xCCFFB020) else Color(0x880B100E),
                     hudStyle = settings.hudStyle,
                     savedOffset = savedOffsets["cab"],
+                    scaleOverride = if (isEditingHud && selectedHudBtnId == "cab") sliderScale else null,
+                    isSelectedForEdit = isEditingHud && selectedHudBtnId == "cab",
+                    onSelectForEdit = { selectedHudBtnId = "cab" },
                     widthPx = widthPx,
                     heightPx = heightPx,
                     isEditing = isEditingHud,
@@ -794,6 +1151,9 @@ fun GameHudOverlay(
                 bgColor = if (hud.autoRun) Color(0xCC2A5C2A) else Color(0x880B100E),
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["ab"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "ab") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "ab",
+                onSelectForEdit = { selectedHudBtnId = "ab" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -810,6 +1170,9 @@ fun GameHudOverlay(
                 defaultTop = 180.dp,
                 hudStyle = settings.hudStyle,
                 savedOffset = savedOffsets["gb"],
+                scaleOverride = if (isEditingHud && selectedHudBtnId == "gb") sliderScale else null,
+                isSelectedForEdit = isEditingHud && selectedHudBtnId == "gb",
+                onSelectForEdit = { selectedHudBtnId = "gb" },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 isEditing = isEditingHud,
@@ -817,6 +1180,81 @@ fun GameHudOverlay(
                 onClick = onPause
             )
         }
+    }
+
+    // In-Match Field Vending Machine Shop Dialog
+    if (showVendingShop && !isPaused && !hud.matchEnded) {
+        AlertDialog(
+            onDismissRequest = { showVendingShop = false },
+            containerColor = TacticalSurfaceVariant,
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🛒 ${hud.nearVendingLabel.ifBlank { "ماكينة المعدات" }}",
+                        color = Color(0xFF5CE1FF),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp
+                    )
+                    Text("💰 ${hud.matchCoins}", color = AmberGold, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (!vendingFeedback.isNullOrBlank()) {
+                        Surface(
+                            color = Color(0x4400E5FF),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = vendingFeedback ?: "",
+                                color = AmberGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                    VendingShopRow("📦 ذخيرة كاملة (+90 طلق)", "25 💰", hud.matchCoins >= 25) {
+                        vendingFeedback = sim.buyFromVendingMachine("ammo")
+                    }
+                    VendingShopRow("🩹 حقائب إسعاف (+2)", "35 💰", hud.matchCoins >= 35) {
+                        vendingFeedback = sim.buyFromVendingMachine("medkit")
+                    }
+                    VendingShopRow("🥤 مشروبات طاقة +2 + مسكن", "30 💰", hud.matchCoins >= 30) {
+                        vendingFeedback = sim.buyFromVendingMachine("booster")
+                    }
+                    VendingShopRow("🛡️ طقم خوذة ودرع وشنطة Lv.3", "55 💰", hud.matchCoins >= 55) {
+                        vendingFeedback = sim.buyFromVendingMachine("armor")
+                    }
+                    VendingShopRow("🔧 كامل الملحقات + سكوب 4x", "60 💰", hud.matchCoins >= 60) {
+                        vendingFeedback = sim.buyFromVendingMachine("attach")
+                    }
+                    VendingShopRow("🔫 بندقية M416 + 120 طلق", "80 💰", hud.matchCoins >= 80) {
+                        vendingFeedback = sim.buyFromVendingMachine("ar")
+                    }
+                    VendingShopRow("🎯 قناصة AWM + 8x + 40 طلق", "120 💰", hud.matchCoins >= 120) {
+                        vendingFeedback = sim.buyFromVendingMachine("sniper")
+                    }
+                    VendingShopRow("💣 قنبلة يدوية + قنبلة دخان", "30 💰", hud.matchCoins >= 30) {
+                        vendingFeedback = sim.buyFromVendingMachine("grenade")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showVendingShop = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                    modifier = Modifier.testTag("close_vending_shop_button")
+                ) {
+                    Text("إغلاق والعودة للقتال", fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        )
     }
 
     // Pause Dialog
@@ -881,6 +1319,49 @@ fun GameHudOverlay(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun VendingShopRow(
+    title: String,
+    priceLabel: String,
+    affordable: Boolean,
+    onBuy: () -> Unit
+) {
+    Surface(
+        color = Color(0x33FFFFFF),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                if (affordable) Color(0xFF47C5FB).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.2f),
+                RoundedCornerShape(10.dp)
+            )
+            .clickable { onBuy() }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Surface(
+                color = if (affordable) AmberGold else Color(0x44FFFFFF),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    text = priceLabel,
+                    color = if (affordable) Color.Black else Color.White.copy(alpha = 0.65f),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
     }
 }
 
@@ -961,33 +1442,127 @@ private fun PubgCrosshairOverlay(targetLocked: Boolean, bloom: Float) {
 }
 
 @Composable
-private fun PubgScopeOverlay(isSniperScope: Boolean, targetLocked: Boolean) {
+private fun PubgGearChip(emoji: String, level: Int) {
+    val borderCol = when (level) {
+        3 -> AmberGold
+        2 -> Color(0xFF5CE1FF)
+        1 -> Color.White.copy(alpha = 0.6f)
+        else -> Color.White.copy(alpha = 0.2f)
+    }
+    Surface(
+        color = if (level > 0) Color(0xCC162018) else Color(0x88101210),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier.border(1.dp, borderCol, RoundedCornerShape(6.dp))
+    ) {
+        Text(
+            text = if (level > 0) "$emoji Lv.$level" else "$emoji 0",
+            color = if (level > 0) Color.White else Color.White.copy(alpha = 0.45f),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun PubgAttachPill(label: String) {
+    Surface(
+        color = Color(0xCC1E3520),
+        shape = RoundedCornerShape(5.dp),
+        modifier = Modifier.border(0.8.dp, Color(0xFF6DFF6D), RoundedCornerShape(5.dp))
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFF9BFF9B),
+            fontSize = 8.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+        )
+    }
+}
+
+private fun hudButtonDisplayName(id: String): String = when (id) {
+    "fb" -> "إطلاق النار (يمين)"
+    "fl" -> "إطلاق النار (يسار)"
+    "sc" -> "المنظار (ADS)"
+    "jb" -> "القفز / المظلة"
+    "cb" -> "الانحناء"
+    "pn" -> "الانبطاح"
+    "rl" -> "إعادة التعمير"
+    "pl" -> "ميل يسار"
+    "pr" -> "ميل يمين"
+    "sw" -> "تبديل السلاح"
+    "gr" -> "القنبلة / الدخان"
+    "vb" -> "منظور FPP/TPP"
+    "cab" -> "السيارة"
+    "ab" -> "الجري التلقائي"
+    "gb" -> "الإعدادات"
+    else -> id
+}
+
+@Composable
+private fun PubgScopeOverlay(scopeMode: String, targetLocked: Boolean) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
-        if (isSniperScope) {
-            val radius = size.minDimension * 0.42f
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.88f),
-                radius = size.maxDimension,
-                center = Offset(cx, cy),
-                style = Stroke(width = (size.maxDimension - radius) * 2f)
-            )
-            drawCircle(color = Color.Black, radius = radius, center = Offset(cx, cy), style = Stroke(width = 8f))
-            drawLine(Color.Black, Offset(cx - radius, cy), Offset(cx + radius, cy), strokeWidth = 2.2f)
-            drawLine(Color.Black, Offset(cx, cy - radius), Offset(cx, cy + radius), strokeWidth = 2.2f)
-            for (t in 1..4) {
-                val d = t * 28f
-                drawLine(Color.Black, Offset(cx - 5f, cy + d), Offset(cx + 5f, cy + d), strokeWidth = 2f)
-                drawLine(Color.Black, Offset(cx + d, cy - 4f), Offset(cx + d, cy + 4f), strokeWidth = 1.6f)
-                drawLine(Color.Black, Offset(cx - d, cy - 4f), Offset(cx - d, cy + 4f), strokeWidth = 1.6f)
+        val dotColor = if (targetLocked) Color(0xFFFF2222) else Color(0xFFFF4D4D)
+        when (scopeMode) {
+            "8x", "s" -> {
+                val radius = size.minDimension * 0.42f
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.90f),
+                    radius = size.maxDimension,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = (size.maxDimension - radius) * 2f)
+                )
+                drawCircle(color = Color.Black, radius = radius, center = Offset(cx, cy), style = Stroke(width = 8f))
+                drawLine(Color.Black, Offset(cx - radius, cy), Offset(cx + radius, cy), strokeWidth = 2.2f)
+                drawLine(Color.Black, Offset(cx, cy - radius), Offset(cx, cy + radius), strokeWidth = 2.2f)
+                for (t in 1..4) {
+                    val d = t * 28f
+                    drawLine(Color.Black, Offset(cx - 6f, cy + d), Offset(cx + 6f, cy + d), strokeWidth = 2f)
+                    drawLine(Color.Black, Offset(cx + d, cy - 4f), Offset(cx + d, cy + 4f), strokeWidth = 1.6f)
+                    drawLine(Color.Black, Offset(cx - d, cy - 4f), Offset(cx - d, cy + 4f), strokeWidth = 1.6f)
+                }
+                drawCircle(color = dotColor, radius = 4f, center = Offset(cx, cy))
             }
-            drawCircle(color = Color(0xFFFF2A2A), radius = 4f, center = Offset(cx, cy))
-        } else {
-            val dotColor = if (targetLocked) Color(0xFFFF2A2A) else Color(0xFFFF4D4D)
-            drawCircle(color = Color(0x88101410), radius = 56f, center = Offset(cx, cy), style = Stroke(width = 5f))
-            drawCircle(color = dotColor.copy(alpha = 0.55f), radius = 16f, center = Offset(cx, cy), style = Stroke(width = 2f))
-            drawCircle(color = dotColor, radius = 4f, center = Offset(cx, cy))
+            "4x" -> {
+                val radius = size.minDimension * 0.36f
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.80f),
+                    radius = size.maxDimension,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = (size.maxDimension - radius) * 2f)
+                )
+                drawCircle(color = Color(0xFF141816), radius = radius, center = Offset(cx, cy), style = Stroke(width = 6f))
+                val chev = Path().apply {
+                    moveTo(cx - 14f, cy + 12f)
+                    lineTo(cx, cy)
+                    lineTo(cx + 14f, cy + 12f)
+                }
+                drawPath(chev, color = dotColor, style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawLine(Color.Black.copy(alpha = 0.85f), Offset(cx, cy + 14f), Offset(cx, cy + radius), strokeWidth = 2.4f)
+                drawLine(Color.Black.copy(alpha = 0.85f), Offset(cx - radius, cy), Offset(cx - 26f, cy), strokeWidth = 2f)
+                drawLine(Color.Black.copy(alpha = 0.85f), Offset(cx + 26f, cy), Offset(cx + radius, cy), strokeWidth = 2f)
+            }
+            "2x" -> {
+                val radius = size.minDimension * 0.29f
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.62f),
+                    radius = size.maxDimension,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = (size.maxDimension - radius) * 2f)
+                )
+                drawCircle(color = Color(0xFF182018), radius = radius, center = Offset(cx, cy), style = Stroke(width = 5f))
+                drawCircle(color = Color(0xFF55FF77).copy(alpha = 0.85f), radius = 24f, center = Offset(cx, cy), style = Stroke(width = 2.4f))
+                drawCircle(color = if (targetLocked) Color(0xFFFF3838) else Color(0xFF66FF88), radius = 4f, center = Offset(cx, cy))
+            }
+            else -> {
+                // Red Dot / Holographic / Iron sight
+                drawCircle(color = Color(0x88101410), radius = 58f, center = Offset(cx, cy), style = Stroke(width = 5f))
+                drawCircle(color = dotColor.copy(alpha = 0.58f), radius = 16f, center = Offset(cx, cy), style = Stroke(width = 2f))
+                drawCircle(color = dotColor, radius = 4.2f, center = Offset(cx, cy))
+            }
         }
     }
 }
@@ -1042,16 +1617,21 @@ private fun HudActionButton(
     borderWidth: Dp = 2.dp,
     hudStyle: Int = 0,
     savedOffset: HudOffset?,
+    scaleOverride: Float? = null,
+    isSelectedForEdit: Boolean = false,
+    onSelectForEdit: (() -> Unit)? = null,
     widthPx: Float,
     heightPx: Float,
     isEditing: Boolean,
-    onSaveOffset: (String, Float, Float) -> Unit,
+    onSaveOffset: (String, Float, Float, Float) -> Unit,
     onPressDown: (() -> Unit)? = null,
     onPressUp: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val density = LocalDensity.current
-    val sizePx = with(density) { size.toPx() }
+    val scaleFactor = (scaleOverride ?: savedOffset?.scale ?: 1f).coerceIn(0.65f, 1.65f)
+    val effectiveSize = size * scaleFactor
+    val sizePx = with(density) { effectiveSize.toPx() }
     val defX = if (defaultLeft != null) {
         with(density) { defaultLeft.toPx() }
     } else {
@@ -1063,11 +1643,11 @@ private fun HudActionButton(
         heightPx - with(density) { (defaultBottom ?: 30.dp).toPx() } - sizePx
     }
 
-    var posX by remember(savedOffset, widthPx) {
-        mutableStateOf(savedOffset?.let { it.x * widthPx } ?: defX)
+    var posX by remember(savedOffset, widthPx, sizePx) {
+        mutableStateOf((savedOffset?.let { it.x * widthPx } ?: defX).coerceIn(0f, (widthPx - sizePx).coerceAtLeast(1f)))
     }
-    var posY by remember(savedOffset, heightPx) {
-        mutableStateOf(savedOffset?.let { it.y * heightPx } ?: defY)
+    var posY by remember(savedOffset, heightPx, sizePx) {
+        mutableStateOf((savedOffset?.let { it.y * heightPx } ?: defY).coerceIn(0f, (heightPx - sizePx).coerceAtLeast(1f)))
     }
 
     val isFire = id == "fl" || id == "fb"
@@ -1076,7 +1656,9 @@ private fun HudActionButton(
         2 -> RoundedCornerShape(10.dp) // Clean PUBG pro glass
         else -> CircleShape // Neon Circle Pro
     }
-    val borderColor = when (hudStyle) {
+    val borderColor = if (isSelectedForEdit) {
+        Color(0xFF00E5FF)
+    } else when (hudStyle) {
         1 -> if (isFire) Color(0xFFFF6E40) else AmberGold.copy(alpha = 0.8f)
         2 -> Color.White.copy(alpha = if (isFire) 0.72f else 0.42f)
         else -> if (isFire) Color(0xFFFF5252) else Color(0xFF5CE1FF).copy(alpha = 0.78f)
@@ -1103,24 +1685,34 @@ private fun HudActionButton(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
-            .size(size)
+            .size(effectiveSize)
             .clip(buttonShape)
             .background(fillBrush)
-            .border(borderWidth, borderColor, buttonShape)
+            .border(if (isSelectedForEdit) 3.dp else borderWidth, borderColor, buttonShape)
             .then(
                 if (isEditing) {
-                    Modifier.pointerInput(id, widthPx, heightPx) {
-                        detectDragGestures(
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                posX = (posX + dragAmount.x).coerceIn(0f, (widthPx - sizePx).coerceAtLeast(1f))
-                                posY = (posY + dragAmount.y).coerceIn(0f, (heightPx - sizePx).coerceAtLeast(1f))
-                            },
-                            onDragEnd = {
-                                onSaveOffset(id, posX / widthPx.coerceAtLeast(1f), posY / heightPx.coerceAtLeast(1f))
-                            }
-                        )
-                    }
+                    Modifier
+                        .pointerInput(id) {
+                            detectTapGestures { onSelectForEdit?.invoke() }
+                        }
+                        .pointerInput(id, widthPx, heightPx, scaleFactor) {
+                            detectDragGestures(
+                                onDragStart = { onSelectForEdit?.invoke() },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    posX = (posX + dragAmount.x).coerceIn(0f, (widthPx - sizePx).coerceAtLeast(1f))
+                                    posY = (posY + dragAmount.y).coerceIn(0f, (heightPx - sizePx).coerceAtLeast(1f))
+                                },
+                                onDragEnd = {
+                                    onSaveOffset(
+                                        id,
+                                        posX / widthPx.coerceAtLeast(1f),
+                                        posY / heightPx.coerceAtLeast(1f),
+                                        scaleFactor
+                                    )
+                                }
+                            )
+                        }
                 } else if (onPressDown != null && onPressUp != null) {
                     Modifier.pointerInput(id) {
                         awaitEachGesture {
@@ -1138,7 +1730,7 @@ private fun HudActionButton(
             )
             .testTag("hud_btn_$id")
     ) {
-        HudButtonGlyph(id = id, label = label, size = size, isFire = isFire)
+        HudButtonGlyph(id = id, label = label, size = effectiveSize, isFire = isFire)
     }
 }
 
@@ -1157,6 +1749,20 @@ private fun HudButtonGlyph(id: String, label: String, size: Dp, isFire: Boolean)
             val cooldownNum = label.toIntOrNull()
             if (cooldownNum != null) {
                 Text(text = "$cooldownNum", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = AmberGold)
+            } else if (label == "SMOKE") {
+                Canvas(modifier = Modifier.size(iconSize)) {
+                    val w = this.size.width
+                    val h = this.size.height
+                    drawRoundRect(
+                        color = Color(0xFF90CAF9),
+                        topLeft = Offset(w * 0.28f, h * 0.28f),
+                        size = Size(w * 0.44f, h * 0.58f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f),
+                        style = Stroke(2.6f)
+                    )
+                    drawRect(color = Color(0xFF90CAF9), topLeft = Offset(w * 0.36f, h * 0.16f), size = Size(w * 0.28f, h * 0.12f))
+                    drawCircle(color = Color(0xAAFFFFFF), radius = w * 0.14f, center = Offset(w * 0.68f, h * 0.20f))
+                }
             } else {
                 Canvas(modifier = Modifier.size(iconSize)) {
                     val w = this.size.width

@@ -1,12 +1,17 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,11 +24,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,19 +40,27 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlin.math.cos
+import kotlin.math.sin
 import com.example.data.PlayerProfile
 import com.example.game.CrateSpec
 import com.example.game.GameCatalog
@@ -502,35 +518,215 @@ private fun CrateDetailView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GachaResultDialog(
     result: GachaResultUi,
+    profile: PlayerProfile? = null,
+    onEquipSkin: ((SkinItem) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    var stage by remember(result) { mutableIntStateOf(0) }
+    val wobble = remember(result) { Animatable(0f) }
+    val heroScale = remember(result) { Animatable(0.35f) }
+    val flashAlpha = remember(result) { Animatable(1f) }
+
+    LaunchedEffect(result) {
+        stage = 0
+        heroScale.snapTo(0.35f)
+        flashAlpha.snapTo(1f)
+        // Dramatic crate shake sequence
+        val angles = listOf(-8f, 9f, -10f, 10f, -6f, 6f, 0f)
+        for (ang in angles) {
+            wobble.animateTo(ang, tween(70, easing = FastOutSlowInEasing))
+        }
+        stage = 1
+        heroScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+        flashAlpha.animateTo(0.28f, tween(550))
+    }
+
+    val colA = Color(GameCatalog.parseColorInt(result.themeHexA))
+    val colB = Color(GameCatalog.parseColorInt(result.themeHexB))
+    val bestDrop = remember(result) {
+        result.drops.maxWithOrNull(compareBy<GachaDropUi> { it.rarity }.thenBy { it.skin != null })
+    }
+    val beamRotation by rememberInfiniteTransition(label = "walkout_beam").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(6500, easing = LinearEasing), RepeatMode.Restart),
+        label = "beamAngle"
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TacticalSurfaceVariant,
-        title = { Text(result.title, color = AmberGold, fontWeight = FontWeight.ExtraBold) },
+        title = {
+            Text(
+                text = if (stage == 0) "📦 جاري فتح الصندوق..." else result.title,
+                color = AmberGold,
+                fontWeight = FontWeight.ExtraBold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                result.lines.forEach { line ->
-                    Text(line, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            if (stage == 0) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(175.dp)
+                        .clickable { stage = 1 }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(124.dp)
+                            .graphicsLayer {
+                                rotationZ = wobble.value
+                                val s = 1f + kotlin.math.abs(wobble.value) * 0.015f
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Brush.linearGradient(listOf(colA, colB)))
+                            .border(3.dp, AmberGold, RoundedCornerShape(22.dp))
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("🎁", fontSize = 46.sp)
+                            Text("اضغط للتسريع", color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 310.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (bestDrop != null) {
+                        val rarityIdx = bestDrop.rarity.coerceIn(0, 3)
+                        val rarityCol = Color(GameCatalog.parseColorInt(GameCatalog.RARITY_COLORS[rarityIdx]))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Brush.radialGradient(listOf(rarityCol.copy(alpha = 0.40f), Color(0xCC0D1210))))
+                                .border(2.dp, rarityCol, RoundedCornerShape(16.dp))
+                                .padding(12.dp)
+                        ) {
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                val cx = size.width * 0.5f
+                                val cy = size.height * 0.45f
+                                val rays = 10
+                                for (i in 0 until rays) {
+                                    val ang = Math.toRadians((beamRotation + i * (360f / rays)).toDouble())
+                                    val ex = cx + (cos(ang) * size.maxDimension).toFloat()
+                                    val ey = cy + (sin(ang) * size.maxDimension).toFloat()
+                                    drawLine(
+                                        color = rarityCol.copy(alpha = flashAlpha.value),
+                                        start = Offset(cx, cy),
+                                        end = Offset(ex, ey),
+                                        strokeWidth = 10f
+                                    )
+                                }
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = heroScale.value
+                                    scaleY = heroScale.value
+                                }
+                            ) {
+                                if (bestDrop.rarity >= 2) {
+                                    Surface(
+                                        color = rarityCol.copy(alpha = 0.25f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.border(1.dp, rarityCol, RoundedCornerShape(8.dp))
+                                    ) {
+                                        Text(
+                                            text = "🌟 WALK-OUT REVEAL • ${GameCatalog.RARITY_NAMES[rarityIdx]}",
+                                            color = rarityCol,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (bestDrop.skin != null) {
+                                    SkinSwatch(skin = bestDrop.skin, size = 76.dp)
+                                } else {
+                                    Text("🔩", fontSize = 42.sp)
+                                }
+                                Text(
+                                    text = bestDrop.label,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                val heroSkin = bestDrop.skin
+                                if (heroSkin != null && profile != null && onEquipSkin != null && profile.ownedSkins.contains(heroSkin.id)) {
+                                    Button(
+                                        onClick = { onEquipSkin(heroSkin) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                                        modifier = Modifier.testTag("walkout_equip_button")
+                                    ) {
+                                        Text("⚡ تجهيز الآن", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (result.drops.size > 1) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            result.drops.forEach { drop ->
+                                val rc = Color(GameCatalog.parseColorInt(GameCatalog.RARITY_COLORS[drop.rarity.coerceIn(0, 3)]))
+                                Surface(
+                                    color = Color(0x88101412),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.border(1.dp, rc.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                                ) {
+                                    Text(
+                                        text = drop.label,
+                                        color = if (drop.isDuplicate) Color.White.copy(alpha = 0.75f) else rc,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (result.drops.isEmpty()) {
+                        result.lines.forEach { line ->
+                            Text(line, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            if (result.replayAction != null) {
+            if (result.replayAction != null && stage == 1) {
                 Button(
                     onClick = { result.replayAction.invoke() },
-                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                    modifier = Modifier.testTag("gacha_replay_button")
                 ) {
                     Text("افتح تاني", fontWeight = FontWeight.Bold)
                 }
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("رجوع", color = Color.White)
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.testTag("gacha_close_button")) {
+                Text("إغلاق", color = Color.White)
             }
         }
     )

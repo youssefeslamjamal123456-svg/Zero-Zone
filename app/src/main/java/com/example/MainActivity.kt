@@ -122,12 +122,18 @@ private fun AppRoot() {
     val session = localSession
     when {
         user != null -> {
+            val userName = user.displayName ?: user.email?.substringBefore('@') ?: "Commander"
+            val userEmail = user.email ?: ""
             key(user.uid) {
                 ZoneZeroGameHost(
                     currentUserId = user.uid,
-                    displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Commander",
+                    displayName = userName,
                     useLocalStorage = false,
-                    onLocalSignOut = null
+                    onLocalSignOut = null,
+                    onSwitchToOffline = {
+                        localSession = LocalAccountStore.saveSession(context, userName, userEmail)
+                        currentUser = null
+                    }
                 )
             }
         }
@@ -140,7 +146,8 @@ private fun AppRoot() {
                     onLocalSignOut = {
                         LocalAccountStore.clearSession(context)
                         localSession = null
-                    }
+                    },
+                    onSwitchToOffline = null
                 )
             }
         }
@@ -161,7 +168,8 @@ private fun ZoneZeroGameHost(
     currentUserId: String,
     displayName: String,
     useLocalStorage: Boolean,
-    onLocalSignOut: (() -> Unit)?
+    onLocalSignOut: (() -> Unit)?,
+    onSwitchToOffline: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -224,11 +232,15 @@ private fun ZoneZeroGameHost(
     var glSurfaceView by remember { mutableStateOf<GLSurfaceView?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, glSurfaceView) {
+    DisposableEffect(lifecycleOwner, glSurfaceView, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> glSurfaceView?.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    glSurfaceView?.onResume()
+                    viewModel.setAppForeground(true)
+                }
                 Lifecycle.Event.ON_PAUSE -> glSurfaceView?.onPause()
+                Lifecycle.Event.ON_STOP -> viewModel.setAppForeground(false)
                 else -> Unit
             }
         }
@@ -276,7 +288,8 @@ private fun ZoneZeroGameHost(
                 onResume = { viewModel.resumeMatch() },
                 onExitToLobby = { viewModel.exitMatchToLobby() },
                 onFinishEdit = { viewModel.finishHudEditor() },
-                onSaveHudOffset = { id, x, y -> viewModel.saveHudOffset(profile, id, x, y) },
+                onSaveHudOffset = { id, x, y, s -> viewModel.saveHudOffset(profile, id, x, y, s) },
+                onScaleAllHudButtons = { scale, defaults -> viewModel.scaleAllHudButtons(profile, scale, defaults) },
                 onMatchFinished = { k, r, w, wep -> viewModel.onMatchFinished(profile, k, r, w, wep) }
             )
         } else {
@@ -293,6 +306,7 @@ private fun ZoneZeroGameHost(
                 onDismissBanner = { viewModel.clearBanner() },
                 onDismissGacha = { viewModel.dismissGachaResult() },
                 onSignOut = {
+                    viewModel.setAppForeground(false)
                     viewModel.exitMatchToLobby()
                     if (useLocalStorage) {
                         onLocalSignOut?.invoke()
@@ -300,6 +314,14 @@ private fun ZoneZeroGameHost(
                         signOutUser(credentialManager, scope)
                     }
                 },
+                onSwitchToOffline = if (!useLocalStorage && onSwitchToOffline != null) {
+                    {
+                        viewModel.setAppForeground(false)
+                        viewModel.exitMatchToLobby()
+                        signOutUser(credentialManager, scope)
+                        onSwitchToOffline.invoke()
+                    }
+                } else null,
                 viewModel = viewModel,
                 billingManager = billingManager
             )

@@ -47,6 +47,8 @@ class GlWorldRenderer(
     private var uCameraPos = 0
     private var uSpecular = 0
     private var uGrade = 0
+    private var uWindTime = 0
+    private var uWindStrength = 0
     private var uTex = 0
 
     private var whiteTex = 0
@@ -62,10 +64,18 @@ class GlWorldRenderer(
     private val mapTextures = IntArray(3)
     private val grassTuftTextures = IntArray(3)
     private val skinTextures = HashMap<String, Int>()
+    private val colorCache = HashMap<String, FloatArray>(128)
 
     private lateinit var boxMesh: GlMesh
     private val terrainMeshes = arrayOfNulls<GlMesh>(3)
-    private lateinit var roadMesh: GlMesh
+    private val roadMeshes = arrayOfNulls<GlMesh>(3)
+    private val grassChunkGrid = 6
+    private val grassChunkMeshes = arrayOfNulls<GlMesh>(36)
+    private val grassChunkCentersX = FloatArray(36)
+    private val grassChunkCentersZ = FloatArray(36)
+    private var builtGrassGeneration = -1
+    private var builtGrassMapIdx = -1
+
     private lateinit var waterMesh: GlMesh
     private lateinit var grassMesh: GlMesh
     private lateinit var treeTrunkMesh: GlMesh
@@ -95,6 +105,23 @@ class GlWorldRenderer(
     private val modelMatrix = FloatArray(16)
     private val childMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
+    private val tmpLocal = FloatArray(16)
+    private val tmpRoll = FloatArray(16)
+    private val tmpRollRes = FloatArray(16)
+    private val tmpVm = FloatArray(16)
+    private val tmpPelvis = FloatArray(16)
+    private val tmpPelvLocal = FloatArray(16)
+    private val tmpTorso = FloatArray(16)
+    private val tmpChestLocal = FloatArray(16)
+    private val tmpVestLocal = FloatArray(16)
+    private val tmpHead = FloatArray(16)
+    private val tmpSkullLocal = FloatArray(16)
+    private val tmpGunRoot = FloatArray(16)
+    private val tmpHip = FloatArray(16)
+    private val tmpKnee = FloatArray(16)
+    private val tmpSh = FloatArray(16)
+    private val tmpEl = FloatArray(16)
+    private val tmpPara = FloatArray(16)
 
     private var viewWidth = 1
     private var viewHeight = 1
@@ -121,6 +148,8 @@ class GlWorldRenderer(
         uCameraPos = GLES20.glGetUniformLocation(program, "uCameraPos")
         uSpecular = GLES20.glGetUniformLocation(program, "uSpecular")
         uGrade = GLES20.glGetUniformLocation(program, "uGrade")
+        uWindTime = GLES20.glGetUniformLocation(program, "uWindTime")
+        uWindStrength = GLES20.glGetUniformLocation(program, "uWindStrength")
         uTex = GLES20.glGetUniformLocation(program, "uTexture")
 
         whiteTex = TextureFactory.createWhiteTexture()
@@ -137,7 +166,10 @@ class GlWorldRenderer(
             mapTextures[i] = TextureFactory.createMapGroundTexture(i)
             grassTuftTextures[i] = TextureFactory.createGrassTuftTexture(i)
             terrainMeshes[i] = MeshBuilder.terrainGrid(GameCatalog.MAP_SIZE, 78, 68f, i)
+            roadMeshes[i] = MeshBuilder.batchedCrossroads(i)
         }
+        builtGrassGeneration = -1
+        builtGrassMapIdx = -1
         skinTextures.clear()
         for (s in GameCatalog.SKINS) {
             if (s.pattern != null) {
@@ -146,7 +178,6 @@ class GlWorldRenderer(
         }
 
         boxMesh = MeshBuilder.box(1f, 1f, 1f)
-        roadMesh = MeshBuilder.plane(9.0f, 10.6f, 1f)
         waterMesh = MeshBuilder.disc(34f, 28)
         grassMesh = MeshBuilder.grassCluster(1.08f, 0.90f)
         treeTrunkMesh = MeshBuilder.cylinder(0.22f, 0.36f, 3.4f, 10, smoothSides = true)
@@ -179,11 +210,12 @@ class GlWorldRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val nowNs = System.nanoTime()
-        val minFrameNs = 1_000_000_000L / fpsCap.coerceIn(30, 120)
-        val elapsedNs = nowNs - lastFrameNs
-        if (elapsedNs < minFrameNs - 1_500_000L) {
+        val cap = fpsCap.coerceIn(30, 120)
+        if (cap < 90) {
+            val minFrameNs = 1_000_000_000L / cap
+            val elapsedNs = nowNs - lastFrameNs
             val sleepMs = (minFrameNs - elapsedNs) / 1_000_000L
-            if (sleepMs > 1L) {
+            if (sleepMs >= 2L) {
                 try {
                     Thread.sleep(sleepMs.coerceAtMost(16L))
                 } catch (_: InterruptedException) {}
@@ -194,8 +226,10 @@ class GlWorldRenderer(
         lastFrameNs = frameNow
 
         fpsCount++
-        if (frameNow - fpsWindowStartNs >= 1_000_000_000L) {
-            sim.updateFps(fpsCount)
+        val fpsElapsed = frameNow - fpsWindowStartNs
+        if (fpsElapsed >= 350_000_000L) {
+            val measuredFps = ((fpsCount * 1_000_000_000.0) / fpsElapsed).toInt().coerceIn(1, 240)
+            sim.updateFps(measuredFps)
             fpsCount = 0
             fpsWindowStartNs = frameNow
         }
@@ -223,6 +257,8 @@ class GlWorldRenderer(
         GLES20.glUniform3f(uSkyColor, 0.06f, 0.09f, 0.08f)
         GLES20.glUniform2f(uFogRange, 35f, 80f)
         GLES20.glUniform3f(uCameraPos, camX, camY, camZ)
+        GLES20.glUniform1f(uWindTime, timeSec)
+        GLES20.glUniform1f(uWindStrength, 0f)
         applyColorGradeUniform()
 
         // Tactical lobby pedestal + ambient spotlight ring
@@ -295,11 +331,9 @@ class GlWorldRenderer(
                 0f, 1f, 0f
             )
             if (abs(sim.camRoll) > 0.001f) {
-                val rollMat = FloatArray(16)
-                Matrix.setRotateM(rollMat, 0, Math.toDegrees(sim.camRoll.toDouble()).toFloat(), 0f, 0f, 1f)
-                val tmp = FloatArray(16)
-                Matrix.multiplyMM(tmp, 0, rollMat, 0, viewMatrix, 0)
-                System.arraycopy(tmp, 0, viewMatrix, 0, 16)
+                Matrix.setRotateM(tmpRoll, 0, Math.toDegrees(sim.camRoll.toDouble()).toFloat(), 0f, 0f, 1f)
+                Matrix.multiplyMM(tmpRollRes, 0, tmpRoll, 0, viewMatrix, 0)
+                System.arraycopy(tmpRollRes, 0, viewMatrix, 0, 16)
             }
             Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
@@ -313,6 +347,8 @@ class GlWorldRenderer(
             }
             GLES20.glUniform2f(uFogRange, if (graphicsQuality >= 3) 85f else 65f, fogFar)
             GLES20.glUniform3f(uCameraPos, sim.camX, sim.camY, sim.camZ)
+            GLES20.glUniform1f(uWindTime, timeSec)
+            GLES20.glUniform1f(uWindStrength, 0f)
             applyColorGradeUniform()
 
             // Glowing Atmospheric Sun in Sky
@@ -321,64 +357,39 @@ class GlWorldRenderer(
             Matrix.scaleM(modelMatrix, 0, 14f, 14f, 14f)
             drawMesh(sphereMesh, modelMatrix, "#fff6d6", emissiveHex = "#ffe39a")
 
-            // 1. Real 3D Undulating Heightmap Terrain + Asphalt Crossroads
+            // 1. Real 3D Undulating Heightmap Terrain + Batched Asphalt Crossroads
             val mapIdx = cfg.mapIndex.coerceIn(0, 2)
             terrainMeshes[mapIdx]?.let { tMesh ->
                 Matrix.setIdentityM(modelMatrix, 0)
                 drawMesh(tMesh, modelMatrix, "#ffffff", texId = mapTextures[mapIdx], specular = 0.05f)
             }
-
-            // Main N-S and E-W asphalt highways following terrain height
-            for (seg in 1..28) {
-                val rz = seg * 10f
-                val y0 = TerrainField.heightAt(150f, rz - 5f, mapIdx)
-                val y1 = TerrainField.heightAt(150f, rz + 5f, mapIdx)
-                val pitch = Math.toDegrees(atan2((y0 - y1).toDouble(), 10.0)).toFloat()
+            roadMeshes[mapIdx]?.let { rMesh ->
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, 150f, (y0 + y1) * 0.5f + 0.045f, rz)
-                Matrix.rotateM(modelMatrix, 0, pitch, 1f, 0f, 0f)
-                drawMesh(roadMesh, modelMatrix, "#ffffff", texId = asphaltTex, specular = 0.14f)
-
-                if (seg != 15) {
-                    val rx = seg * 10f
-                    val hy0 = TerrainField.heightAt(rx - 5f, 150f, mapIdx)
-                    val hy1 = TerrainField.heightAt(rx + 5f, 150f, mapIdx)
-                    val pitchX = Math.toDegrees(atan2((hy0 - hy1).toDouble(), 10.0)).toFloat()
-                    Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, rx, (hy0 + hy1) * 0.5f + 0.04f, 150f)
-                    Matrix.rotateM(modelMatrix, 0, 90f, 0f, 1f, 0f)
-                    Matrix.rotateM(modelMatrix, 0, pitchX, 1f, 0f, 0f)
-                    drawMesh(roadMesh, modelMatrix, "#ffffff", texId = asphaltTex, specular = 0.14f)
-                }
+                drawMesh(rMesh, modelMatrix, "#ffffff", texId = asphaltTex, specular = 0.14f)
             }
 
-            // 2. Realistic Alpha-Cutout Swaying Grass Tufts seated on 3D hills
-            val grassLimit = when (graphicsQuality) {
-                0 -> 800
-                1 -> 1800
-                2 -> 2600
-                else -> 3400
+            // 2. Spatially-Chunked GPU-Swaying Grass Fields (rebuilt once per match, ~9 draw calls per frame!)
+            if (sim.grassGeneration != builtGrassGeneration || mapIdx != builtGrassMapIdx) {
+                rebuildGrassChunksLocked(mapIdx)
             }
-            val maxGrassDist = when (graphicsQuality) {
-                0 -> 65f
-                1 -> 100f
-                else -> 135f
+            val grassRangeSq = when (graphicsQuality) {
+                0 -> 80f * 80f
+                1 -> 115f * 115f
+                else -> 150f * 150f
             }
             val px = sim.player.x
             val pz = sim.player.z
             val grassTex = grassTuftTextures[mapIdx]
-            for (i in 0 until minOf(grassLimit, sim.grass.size)) {
-                val g = sim.grass[i]
-                if (abs(g.x - px) > maxGrassDist || abs(g.z - pz) > maxGrassDist) continue
-                val gy = TerrainField.heightAt(g.x, g.z, mapIdx)
-                val wind = sin(timeSec * 2.2f + g.x * 0.24f + g.z * 0.19f) * 6.5f
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, g.x, gy - 0.03f, g.z)
-                Matrix.rotateM(modelMatrix, 0, Math.toDegrees(g.ry.toDouble()).toFloat(), 0f, 1f, 0f)
-                Matrix.rotateM(modelMatrix, 0, wind, 0f, 0f, 1f)
-                Matrix.scaleM(modelMatrix, 0, g.scale, g.scale, g.scale)
-                drawMesh(grassMesh, modelMatrix, "#f0f4e8", texId = grassTex, specular = 0.04f)
+            GLES20.glUniform1f(uWindStrength, 0.16f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            for (ci in 0 until 36) {
+                val cm = grassChunkMeshes[ci] ?: continue
+                val ddx = grassChunkCentersX[ci] - px
+                val ddz = grassChunkCentersZ[ci] - pz
+                if (ddx * ddx + ddz * ddz > grassRangeSq) continue
+                drawMesh(cm, modelMatrix, "#f0f4e8", texId = grassTex, specular = 0.04f)
             }
+            GLES20.glUniform1f(uWindStrength, 0f)
 
             // 3. Mountains
             for (m in sim.mountains) {
@@ -505,7 +516,7 @@ class GlWorldRenderer(
                 drawCar(modelMatrix, car.colorHex)
             }
 
-            // 6. Supply Air Drop Crate
+            // 6. Supply Air Drop Crate & Field Vending Machines
             sim.supplyDrop?.let { drop ->
                 if (!drop.opened) {
                     Matrix.setIdentityM(modelMatrix, 0)
@@ -513,13 +524,18 @@ class GlWorldRenderer(
                     drawSupplyDrop(modelMatrix, !drop.landed, timeSec)
                 }
             }
-
-            // 7. Loot Items seated on terrain height
-            for (l in sim.loot) {
-                if (hypot(l.x - px, l.z - pz) > 120f) continue
-                val ly = TerrainField.heightAt(l.x, l.z, mapIdx)
+            for (vm in sim.vendingMachines) {
+                if (abs(vm.x - px) > fogFar && abs(vm.z - pz) > fogFar) continue
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, l.x, ly, l.z)
+                Matrix.translateM(modelMatrix, 0, vm.x, vm.groundY, vm.z)
+                drawVendingMachine(modelMatrix, timeSec)
+            }
+
+            // 7. Loot Items seated on cached terrain height
+            for (l in sim.loot) {
+                if (abs(l.x - px) > 100f || abs(l.z - pz) > 100f) continue
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, l.x, l.groundY, l.z)
                 Matrix.rotateM(modelMatrix, 0, Math.toDegrees(l.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
                 when {
                     l.kind >= 0 -> {
@@ -532,6 +548,55 @@ class GlWorldRenderer(
                     }
                     l.kind == -3 -> {
                         drawSupplyDrop(modelMatrix, withParachute = false, timeSec = timeSec)
+                    }
+                    l.kind == -4 -> {
+                        Matrix.rotateM(modelMatrix, 0, timeSec * 90f, 0f, 1f, 0f)
+                        drawBox(modelMatrix, -0.10f, 0.14f, 0f, 0.22f, 0.18f, 0.22f, "#f5c238", emissive = true, specular = 0.9f)
+                        drawBox(modelMatrix, 0.10f, 0.10f, 0.08f, 0.20f, 0.12f, 0.20f, "#ffd859", emissive = true, specular = 0.9f)
+                        drawBox(modelMatrix, 0.0f, 0.26f, -0.04f, 0.20f, 0.08f, 0.20f, "#ffe885", emissive = true, specular = 0.9f)
+                    }
+                    l.kind == -5 -> {
+                        drawDeathCrate(modelMatrix, timeSec)
+                    }
+                    l.kind == -6 -> {
+                        // Ground Helmet dome
+                        val col = when (l.storedWeaponId) { 3 -> "#24282c"; 2 -> "#4c5a3e"; else -> "#5e6468" }
+                        Matrix.translateM(modelMatrix, 0, 0f, 0.08f, 0f)
+                        Matrix.scaleM(modelMatrix, 0, 1.4f, 1.4f, 1.4f)
+                        drawMesh(helmetDomeMesh, modelMatrix, col, specular = 0.45f)
+                    }
+                    l.kind == -7 -> {
+                        // Ground Kevlar Vest
+                        val col = when (l.storedWeaponId) { 3 -> "#22262a"; 2 -> "#384430"; else -> "#4d5256" }
+                        drawBox(modelMatrix, 0f, 0.18f, 0f, 0.56f, 0.26f, 0.44f, col, texId = fabricTex, specular = 0.25f)
+                    }
+                    l.kind == -8 -> {
+                        // Ground Tactical Backpack
+                        val col = when (l.storedWeaponId) { 3 -> "#31362a"; 2 -> "#49543d"; else -> "#615b48" }
+                        drawBox(modelMatrix, 0f, 0.22f, 0f, 0.46f, 0.36f, 0.30f, col, texId = fabricTex)
+                    }
+                    l.kind == -9 -> {
+                        // Optics Scope pickup
+                        drawCylX(modelMatrix, 0f, 0.18f, 0f, 0.16f, 0.42f, "#1d2024")
+                        drawBox(modelMatrix, 0f, 0.18f, 0.22f, 0.14f, 0.14f, 0.05f, "#38c8ff", emissive = true)
+                    }
+                    l.kind == -10 -> {
+                        // Energy Drink / Painkiller cylinder
+                        val col = if (l.storedWeaponId == 1) "#e88820" else "#2098e8"
+                        Matrix.translateM(modelMatrix, 0, 0f, 0.18f, 0f)
+                        Matrix.scaleM(modelMatrix, 0, 0.22f, 0.36f, 0.22f)
+                        drawMesh(smoothCylMesh, modelMatrix, col, emissiveHex = "#102840", specular = 0.6f)
+                    }
+                    l.kind == -11 -> {
+                        // Attachment (Compensator / Extended Mag / Foregrip)
+                        drawBox(modelMatrix, 0f, 0.14f, 0f, 0.22f, 0.20f, 0.40f, "#2a3036", specular = 0.7f)
+                        drawBox(modelMatrix, 0f, 0.25f, 0f, 0.16f, 0.04f, 0.24f, "#ffb020", emissive = true)
+                    }
+                    l.kind == -12 -> {
+                        // Smoke Grenade canister
+                        Matrix.translateM(modelMatrix, 0, 0f, 0.18f, 0f)
+                        Matrix.scaleM(modelMatrix, 0, 0.20f, 0.34f, 0.20f)
+                        drawMesh(smoothCylMesh, modelMatrix, "#9aa6ae", specular = 0.4f)
                     }
                     else -> {
                         drawBox(modelMatrix, 0f, 0.16f, 0f, 0.65f, 0.32f, 0.42f, "#3b5a2a")
@@ -553,7 +618,7 @@ class GlWorldRenderer(
             val charSkin = GameCatalog.findSkin(cfg.charSkinId)
             val wepSkin = GameCatalog.findSkin(cfg.weaponSkinId)
             val spec = GameCatalog.gunVisualSpec(sim.player.weaponId)
-            val isF1View = (sim.firstPerson || (sim.aiming && spec.scopeType == "s")) && sim.drivingCar == null
+            val isF1View = (sim.firstPerson || (sim.aiming && (sim.player.equippedScope >= 2 || spec.scopeType == "s"))) && sim.drivingCar == null
             val hidePlayerMesh = sim.drivingCar != null || isF1View || sim.player.inPlane || sim.player.dead
             val pGround = TerrainField.heightAt(sim.player.x, sim.player.z, mapIdx)
 
@@ -583,9 +648,12 @@ class GlWorldRenderer(
                     timeSec = timeSec,
                     isLobby = false,
                     landingDip = sim.player.landingDip,
-                    hitFlinch = sim.player.hitFlinch
+                    hitFlinch = sim.player.hitFlinch,
+                    helmetLevel = sim.player.helmetLevel,
+                    vestLevel = sim.player.vestLevel,
+                    backpackLevel = sim.player.backpackLevel
                 )
-            } else if (isF1View && !sim.player.inPlane && !sim.player.freefalling && !sim.player.dead && !(sim.aiming && spec.scopeType == "s")) {
+            } else if (isF1View && !sim.player.inPlane && !sim.player.freefalling && !sim.player.dead && !(sim.aiming && (sim.player.equippedScope >= 2 || spec.scopeType == "s"))) {
                 drawFirstPersonViewmodel(
                     weaponId = sim.player.weaponId,
                     weaponSkin = wepSkin,
@@ -745,14 +813,14 @@ class GlWorldRenderer(
                 }
             }
 
-            // Supply drop red smoke column
+            // Supply drop red smoke column (visible on descent and while landed)
             sim.supplyDrop?.let { drop ->
-                if (!drop.opened && drop.landed) {
-                    val pulse = 0.85f + 0.2f * sin(timeSec * 4f)
+                if (!drop.opened && (drop.landed || drop.y < 82f)) {
+                    val pulse = 0.85f + 0.22f * sin(timeSec * 4.5f)
                     Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, drop.x, drop.y + 8f, drop.z)
-                    Matrix.scaleM(modelMatrix, 0, 0.7f * pulse, 16f, 0.7f * pulse)
-                    drawMesh(smoothCylMesh, modelMatrix, "#ff3322", alpha = 0.35f, emissiveHex = "#bb2211")
+                    Matrix.translateM(modelMatrix, 0, drop.x, drop.y + 9f, drop.z)
+                    Matrix.scaleM(modelMatrix, 0, 0.78f * pulse, 18f, 0.78f * pulse)
+                    drawMesh(smoothCylMesh, modelMatrix, "#ff3322", alpha = 0.38f, emissiveHex = "#cc2211")
                 }
             }
 
@@ -815,13 +883,56 @@ class GlWorldRenderer(
                 }
             }
 
-            for (l in sim.loot) {
-                if (l.kind >= 0 && hypot(l.x - px, l.z - pz) < 55f) {
-                    val ly = TerrainField.heightAt(l.x, l.z, mapIdx)
+            // 3D Smoke Grenade Tactical Smoke Clouds
+            for (sc in sim.smokeClouds) {
+                val fade = (sc.timer / 2.2f).coerceIn(0f, 1f)
+                val grow = ((14f - sc.timer) / 1.2f).coerceIn(0.35f, 1f)
+                for (si in 0..4) {
+                    val ang = si * 1.25f + timeSec * 0.25f
+                    val ox = cos(ang) * (if (si == 0) 0f else 2.6f * grow)
+                    val oz = sin(ang) * (if (si == 0) 0f else 2.6f * grow)
+                    val oy = if (si == 0) 2.2f else 1.55f + (si % 2) * 0.7f
+                    val rad = (if (si == 0) 3.8f else 3.1f) * grow
                     Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, l.x, ly + 0.05f, l.z)
-                    Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
-                    drawMesh(ringMesh, modelMatrix, "#ffd24a", alpha = 0.55f, emissiveHex = "#664400")
+                    Matrix.translateM(modelMatrix, 0, sc.x + ox, sc.y + oy, sc.z + oz)
+                    Matrix.scaleM(modelMatrix, 0, rad, rad * 0.85f, rad)
+                    drawMesh(sphereMesh, modelMatrix, "#d8dee2", alpha = 0.44f * fade)
+                }
+            }
+
+            for (l in sim.loot) {
+                if (abs(l.x - px) < 62f && abs(l.z - pz) < 62f) {
+                    val ly = l.groundY
+                    when {
+                        l.kind >= 0 -> {
+                            Matrix.setIdentityM(modelMatrix, 0)
+                            Matrix.translateM(modelMatrix, 0, l.x, ly + 0.05f, l.z)
+                            Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+                            drawMesh(ringMesh, modelMatrix, "#ffd24a", alpha = 0.55f, emissiveHex = "#664400")
+                        }
+                        l.kind == -4 -> {
+                            Matrix.setIdentityM(modelMatrix, 0)
+                            Matrix.translateM(modelMatrix, 0, l.x, ly + 0.06f, l.z)
+                            Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+                            Matrix.scaleM(modelMatrix, 0, 0.8f, 0.8f, 1f)
+                            drawMesh(ringMesh, modelMatrix, "#ffe066", alpha = 0.75f, emissiveHex = "#cc8800")
+                        }
+                        l.kind == -5 -> {
+                            val p = 0.95f + 0.14f * sin(timeSec * 4f)
+                            Matrix.setIdentityM(modelMatrix, 0)
+                            Matrix.translateM(modelMatrix, 0, l.x, ly + 0.06f, l.z)
+                            Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+                            Matrix.scaleM(modelMatrix, 0, p, p, 1f)
+                            drawMesh(ringMesh, modelMatrix, "#4cff88", alpha = 0.72f, emissiveHex = "#11aa44")
+                        }
+                        l.kind in -12..-6 -> {
+                            Matrix.setIdentityM(modelMatrix, 0)
+                            Matrix.translateM(modelMatrix, 0, l.x, ly + 0.05f, l.z)
+                            Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+                            Matrix.scaleM(modelMatrix, 0, 0.72f, 0.72f, 1f)
+                            drawMesh(ringMesh, modelMatrix, "#40d4ff", alpha = 0.58f, emissiveHex = "#116688")
+                        }
+                    }
                 }
             }
 
@@ -833,6 +944,35 @@ class GlWorldRenderer(
 
             GLES20.glDepthMask(true)
             GLES20.glDisable(GLES20.GL_BLEND)
+        }
+    }
+
+    private fun rebuildGrassChunksLocked(mapIdx: Int) {
+        builtGrassGeneration = sim.grassGeneration
+        builtGrassMapIdx = mapIdx
+        val buckets = Array(36) { ArrayList<GrassProp>(110) }
+        val stepSize = GameCatalog.MAP_SIZE / grassChunkGrid
+        for (g in sim.grass) {
+            val gx = (g.x / stepSize).toInt().coerceIn(0, grassChunkGrid - 1)
+            val gz = (g.z / stepSize).toInt().coerceIn(0, grassChunkGrid - 1)
+            buckets[gz * grassChunkGrid + gx].add(g)
+        }
+        val keepFraction = when (graphicsQuality) {
+            0 -> 3
+            1 -> 2
+            else -> 1
+        }
+        for (gz in 0 until grassChunkGrid) {
+            for (gx in 0 until grassChunkGrid) {
+                val idx = gz * grassChunkGrid + gx
+                grassChunkCentersX[idx] = (gx + 0.5f) * stepSize
+                grassChunkCentersZ[idx] = (gz + 0.5f) * stepSize
+                val raw = buckets[idx]
+                val filtered = if (keepFraction > 1 && raw.isNotEmpty()) {
+                    raw.filterIndexed { i, _ -> i % keepFraction == 0 }
+                } else raw
+                grassChunkMeshes[idx] = MeshBuilder.batchedGrassChunk(filtered, mapIdx, 1.05f, 0.88f)
+            }
         }
     }
 
@@ -872,29 +1012,27 @@ class GlWorldRenderer(
     }
 
     private fun drawWheel(parent: FloatArray, x: Float, y: Float, z: Float) {
-        val local = FloatArray(16)
-        Matrix.setIdentityM(local, 0)
-        Matrix.translateM(local, 0, x, y, z)
-        Matrix.rotateM(local, 0, 90f, 0f, 0f, 1f)
-        Matrix.scaleM(local, 0, 0.72f, 0.28f, 0.72f)
-        Matrix.multiplyMM(childMatrix, 0, parent, 0, local, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        Matrix.rotateM(tmpLocal, 0, 90f, 0f, 0f, 1f)
+        Matrix.scaleM(tmpLocal, 0, 0.72f, 0.28f, 0.72f)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
         drawMesh(smoothCylMesh, childMatrix, "#181a1b", specular = 0.15f)
 
-        Matrix.setIdentityM(local, 0)
-        Matrix.translateM(local, 0, x, y, z)
-        Matrix.rotateM(local, 0, 90f, 0f, 0f, 1f)
-        Matrix.scaleM(local, 0, 0.38f, 0.3f, 0.38f)
-        Matrix.multiplyMM(childMatrix, 0, parent, 0, local, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        Matrix.rotateM(tmpLocal, 0, 90f, 0f, 0f, 1f)
+        Matrix.scaleM(tmpLocal, 0, 0.38f, 0.3f, 0.38f)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
         drawMesh(smoothCylMesh, childMatrix, "#9aa0a6", specular = 0.7f)
     }
 
     private fun drawCylAxisX(parent: FloatArray, x: Float, y: Float, z: Float, diameter: Float, thickness: Float, colorHex: String) {
-        val local = FloatArray(16)
-        Matrix.setIdentityM(local, 0)
-        Matrix.translateM(local, 0, x, y, z)
-        Matrix.rotateM(local, 0, 90f, 1f, 0f, 0f)
-        Matrix.scaleM(local, 0, diameter, thickness, diameter)
-        Matrix.multiplyMM(childMatrix, 0, parent, 0, local, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        Matrix.rotateM(tmpLocal, 0, 90f, 1f, 0f, 0f)
+        Matrix.scaleM(tmpLocal, 0, diameter, thickness, diameter)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
         drawMesh(smoothCylMesh, childMatrix, colorHex)
     }
 
@@ -902,12 +1040,43 @@ class GlWorldRenderer(
         drawBox(base, 0f, 0.55f, 0f, 1.3f, 1.1f, 1.3f, "#c83228", texId = fabricTex)
         drawBox(base, 0f, 1.14f, 0f, 1.38f, 0.14f, 1.38f, "#2255aa")
         drawBox(base, 0f, 0.55f, 0.66f, 0.9f, 0.7f, 0.06f, "#2255aa")
+        drawBox(base, 0f, 1.24f, 0f, 0.45f, 0.08f, 0.45f, "#ffd24a", emissive = true)
         if (withParachute) {
             Matrix.setIdentityM(childMatrix, 0)
             Matrix.multiplyMM(childMatrix, 0, base, 0, translationMatrix(0f, 4.4f, 0f), 0)
             Matrix.rotateM(childMatrix, 0, sin(timeSec * 2f) * 6f, 0f, 0f, 1f)
             drawMesh(parachuteMesh, childMatrix, "#ffffff", texId = parachuteTex)
         }
+    }
+
+    private fun drawDeathCrate(base: FloatArray, timeSec: Float) {
+        // PUBG wooden & armored tactical loot crate of an eliminated combatant
+        drawBox(base, 0f, 0.25f, 0f, 0.92f, 0.46f, 0.64f, "#544028", texId = barkTex, specular = 0.18f)
+        drawBox(base, 0f, 0.50f, 0f, 0.98f, 0.10f, 0.70f, "#3b4732", texId = containerTex, specular = 0.30f)
+        // Brass latches & glow emblem
+        drawBox(base, -0.28f, 0.48f, 0.34f, 0.12f, 0.14f, 0.04f, "#e2b842", specular = 0.8f)
+        drawBox(base, 0.28f, 0.48f, 0.34f, 0.12f, 0.14f, 0.04f, "#e2b842", specular = 0.8f)
+        val glowPulse = if (sin(timeSec * 5f) > 0f) "#52ff8a" else "#2acc64"
+        drawBox(base, 0f, 0.57f, 0f, 0.26f, 0.05f, 0.26f, glowPulse, emissive = true)
+    }
+
+    private fun drawVendingMachine(base: FloatArray, timeSec: Float) {
+        // Heavy tactical military supply kiosk
+        drawBox(base, 0f, 1.15f, 0f, 1.38f, 2.30f, 0.94f, "#2a342c", texId = containerTex, specular = 0.42f)
+        // Amber gold top header sign
+        drawBox(base, 0f, 2.18f, 0.49f, 1.24f, 0.26f, 0.06f, "#ffb020", emissive = true)
+        // Illuminated cyan glass display bay & mini gear shelves
+        drawBox(base, 0f, 1.35f, 0.48f, 1.06f, 1.18f, 0.05f, "#18c8ff", emissive = true, specular = 0.9f)
+        drawBox(base, 0f, 1.62f, 0.51f, 0.84f, 0.08f, 0.04f, "#16201a")
+        drawBox(base, 0f, 1.22f, 0.51f, 0.84f, 0.08f, 0.04f, "#16201a")
+        // Mini gun & medkit silhouettes inside bay
+        drawBox(base, -0.18f, 1.74f, 0.51f, 0.38f, 0.10f, 0.04f, "#ffd24a", emissive = true)
+        drawBox(base, 0.24f, 1.34f, 0.51f, 0.22f, 0.16f, 0.04f, "#ff3b3b", emissive = true)
+        // Dispense chute at base
+        drawBox(base, 0f, 0.38f, 0.49f, 0.92f, 0.36f, 0.08f, "#141816")
+        // Top beacon light
+        val beaconCol = if (sin(timeSec * 4.5f) > 0f) "#38f2ff" else "#ffb020"
+        drawBox(base, 0f, 2.40f, 0f, 0.30f, 0.18f, 0.30f, beaconCol, emissive = true)
     }
 
     private fun drawPlane(base: FloatArray, colA: String, colB: String) {
@@ -955,14 +1124,14 @@ class GlWorldRenderer(
         val yOff = (if (aiming) -0.14f else -0.22f - 0.035f * cantMix) + swayY + reloadDrop
         val zOff = (if (aiming) 0.42f else 0.52f) - kick * 0.55f
 
-        val vm = FloatArray(16)
-        vm[0] = rx; vm[1] = 0f; vm[2] = rz; vm[3] = 0f
-        vm[4] = ux; vm[5] = uy; vm[6] = uz; vm[7] = 0f
-        vm[8] = fnx; vm[9] = fny; vm[10] = fnz; vm[11] = 0f
-        vm[12] = sim.camX + rx * xOff + ux * yOff + fnx * zOff
-        vm[13] = sim.camY + uy * yOff + fny * zOff
-        vm[14] = sim.camZ + rz * xOff + uz * yOff + fnz * zOff
-        vm[15] = 1f
+        tmpVm[0] = rx; tmpVm[1] = 0f; tmpVm[2] = rz; tmpVm[3] = 0f
+        tmpVm[4] = ux; tmpVm[5] = uy; tmpVm[6] = uz; tmpVm[7] = 0f
+        tmpVm[8] = fnx; tmpVm[9] = fny; tmpVm[10] = fnz; tmpVm[11] = 0f
+        tmpVm[12] = sim.camX + rx * xOff + ux * yOff + fnx * zOff
+        tmpVm[13] = sim.camY + uy * yOff + fny * zOff
+        tmpVm[14] = sim.camZ + rz * xOff + uz * yOff + fnz * zOff
+        tmpVm[15] = 1f
+        val vm = tmpVm
 
         if (reloading) {
             Matrix.rotateM(vm, 0, -24f, 1f, 0f, 0f)
@@ -1010,7 +1179,10 @@ class GlWorldRenderer(
         timeSec: Float,
         isLobby: Boolean,
         landingDip: Float = 0f,
-        hitFlinch: Float = 0f
+        hitFlinch: Float = 0f,
+        helmetLevel: Int = 2,
+        vestLevel: Int = 2,
+        backpackLevel: Int = 2
     ) {
         val strideFactor = (moveSpeed / 5.5f).coerceIn(0f, 1f)
         val breath = sin(timeSec * 2.3f)
@@ -1029,7 +1201,7 @@ class GlWorldRenderer(
             else -> max(0f, sin(walkPhase + 0.55f) * 58f * strideFactor) + landFlex
         }
 
-        val pelvisMat = FloatArray(16)
+        val pelvisMat = tmpPelvis
         Matrix.setIdentityM(childMatrix, 0)
         when {
             prone -> {
@@ -1054,11 +1226,10 @@ class GlWorldRenderer(
         Matrix.multiplyMM(pelvisMat, 0, baseMatrix, 0, childMatrix, 0)
 
         // Sculpted rounded pelvis, tactical belt & sidearm holster
-        val pelvLocal = FloatArray(16)
-        Matrix.setIdentityM(pelvLocal, 0)
-        Matrix.translateM(pelvLocal, 0, 0f, 0.02f, 0f)
-        Matrix.scaleM(pelvLocal, 0, 0.35f, 0.17f, 0.24f)
-        Matrix.multiplyMM(childMatrix, 0, pelvisMat, 0, pelvLocal, 0)
+        Matrix.setIdentityM(tmpPelvLocal, 0)
+        Matrix.translateM(tmpPelvLocal, 0, 0f, 0.02f, 0f)
+        Matrix.scaleM(tmpPelvLocal, 0, 0.35f, 0.17f, 0.24f)
+        Matrix.multiplyMM(childMatrix, 0, pelvisMat, 0, tmpPelvLocal, 0)
         drawMesh(smoothCylMesh, childMatrix, colorB, texId = fabricTex)
         drawBox(pelvisMat, 0f, 0.09f, 0f, 0.37f, 0.055f, 0.245f, "#1e201d")
         drawBox(pelvisMat, 0f, 0.09f, 0.128f, 0.075f, 0.065f, 0.02f, "#b89640", specular = 0.75f)
@@ -1076,7 +1247,7 @@ class GlWorldRenderer(
         drawLeg(pelvisMat, sideX = 0.105f, swingDeg = -swing + hipTilt + crawlLegR, kneeBendDeg = rightKneeBend, pantsHex = colorB)
 
         // Upper Torso Anchor (counter-twist + sprint lean + peek lean + bullet hit flinch)
-        val torsoMat = FloatArray(16)
+        val torsoMat = tmpTorso
         Matrix.setIdentityM(childMatrix, 0)
         Matrix.translateM(childMatrix, 0, 0f, 0.10f, 0f)
         when {
@@ -1097,39 +1268,53 @@ class GlWorldRenderer(
         Matrix.multiplyMM(torsoMat, 0, pelvisMat, 0, childMatrix, 0)
 
         // Anatomical Shirt Chest (with realistic shoulders & subtle breathing expansion)
-        val chestLocal = FloatArray(16)
-        Matrix.setIdentityM(chestLocal, 0)
-        Matrix.translateM(chestLocal, 0, 0f, 0.25f, 0f)
-        Matrix.scaleM(chestLocal, 0, 1.18f + breath * 0.012f, 1f, 0.74f + breath * 0.015f)
-        Matrix.multiplyMM(childMatrix, 0, torsoMat, 0, chestLocal, 0)
+        Matrix.setIdentityM(tmpChestLocal, 0)
+        Matrix.translateM(tmpChestLocal, 0, 0f, 0.25f, 0f)
+        Matrix.scaleM(tmpChestLocal, 0, 1.18f + breath * 0.012f, 1f, 0.74f + breath * 0.015f)
+        Matrix.multiplyMM(childMatrix, 0, torsoMat, 0, tmpChestLocal, 0)
         drawMesh(torsoMesh, childMatrix, colorA, texId = fabricTex, specular = 0.10f)
 
-        // Contoured Plate Carrier / Tactical Vest + Magazine Pouches + Shoulder Radio
-        val vestLocal = FloatArray(16)
-        Matrix.setIdentityM(vestLocal, 0)
-        Matrix.translateM(vestLocal, 0, 0f, 0.27f, 0.005f)
-        Matrix.scaleM(vestLocal, 0, 0.42f, 0.37f, 0.29f)
-        Matrix.multiplyMM(childMatrix, 0, torsoMat, 0, vestLocal, 0)
-        drawMesh(smoothCylMesh, childMatrix, "#292e25", texId = fabricTex, specular = 0.16f)
-        drawBox(torsoMat, -0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
-        drawBox(torsoMat, 0.0f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
-        drawBox(torsoMat, 0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
-        drawBox(torsoMat, -0.155f, 0.41f, 0.14f, 0.05f, 0.085f, 0.032f, "#1a1d1f")
-        drawBox(torsoMat, -0.165f, 0.50f, 0.14f, 0.012f, 0.11f, 0.012f, "#111315")
-        drawBox(torsoMat, -0.145f, 0.47f, 0f, 0.085f, 0.045f, 0.24f, "#22261e")
-        drawBox(torsoMat, 0.145f, 0.47f, 0f, 0.085f, 0.045f, 0.24f, "#22261e")
-
-        // Level-3 Backpack (unless cape or wings takes back slot)
-        val hasBackOverride = decorations.contains("cape") || decorations.contains("wings")
-        if (!hasBackOverride || decorations.contains("pack")) {
-            val packW = if (decorations.contains("pack")) 0.36f else 0.32f
-            val packCol = if (decorations.contains("pack")) colorB else "#3d4234"
-            drawBox(torsoMat, 0f, 0.28f, -0.21f, packW, 0.42f, 0.18f, packCol, texId = fabricTex)
-            drawBox(torsoMat, 0f, 0.50f, -0.21f, packW * 0.85f, 0.08f, 0.14f, "#2a2e24")
+        // Dynamic Tactical Vest (Lv.0 none, Lv.1 Police Vest, Lv.2 Kevlar Rig, Lv.3 Heavy Spetsnaz Armor)
+        if (vestLevel > 0) {
+            val vestCol = when (vestLevel) {
+                3 -> "#222629"
+                2 -> "#2c3428"
+                else -> "#474c52"
+            }
+            Matrix.setIdentityM(tmpVestLocal, 0)
+            Matrix.translateM(tmpVestLocal, 0, 0f, 0.27f, 0.005f)
+            val vScale = if (vestLevel >= 3) 1.07f else 1.0f
+            Matrix.scaleM(tmpVestLocal, 0, 0.42f * vScale, 0.37f, 0.29f * vScale)
+            Matrix.multiplyMM(childMatrix, 0, torsoMat, 0, tmpVestLocal, 0)
+            drawMesh(smoothCylMesh, childMatrix, vestCol, texId = fabricTex, specular = 0.22f)
+            drawBox(torsoMat, -0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
+            drawBox(torsoMat, 0.0f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
+            drawBox(torsoMat, 0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
+            if (vestLevel >= 2) {
+                drawBox(torsoMat, -0.155f, 0.41f, 0.14f, 0.05f, 0.085f, 0.032f, "#1a1d1f")
+                drawBox(torsoMat, -0.165f, 0.50f, 0.14f, 0.012f, 0.11f, 0.012f, "#111315")
+            }
+            if (vestLevel >= 3) {
+                drawBox(torsoMat, -0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22")
+                drawBox(torsoMat, 0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22")
+            }
         }
 
-        // Neck + Smooth Realistic Human Head (512px Face UV + Skin Texture) + Helmet & Comms Headset
-        val headAnchor = FloatArray(16)
+        // Dynamic Backpack Lv.1 - Lv.3 (unless cape or wings takes back slot)
+        val hasBackOverride = decorations.contains("cape") || decorations.contains("wings")
+        if ((backpackLevel > 0 && !hasBackOverride) || decorations.contains("pack")) {
+            val packLv = if (decorations.contains("pack")) 3 else backpackLevel.coerceIn(1, 3)
+            val packW = when (packLv) { 3 -> 0.36f; 2 -> 0.31f; else -> 0.25f }
+            val packH = when (packLv) { 3 -> 0.45f; 2 -> 0.38f; else -> 0.30f }
+            val packCol = if (decorations.contains("pack")) colorB else when (packLv) { 3 -> "#2f352a"; 2 -> "#454e3c"; else -> "#615b48" }
+            drawBox(torsoMat, 0f, 0.28f, -0.20f, packW, packH, 0.18f, packCol, texId = fabricTex)
+            if (packLv >= 2) {
+                drawBox(torsoMat, 0f, 0.48f, -0.20f, packW * 0.85f, 0.09f, 0.14f, "#262a21")
+            }
+        }
+
+        // Neck + Smooth Realistic Human Head (512px Face UV + Skin Texture) + Dynamic Helmet Lv.1-3
+        val headAnchor = tmpHead
         Matrix.setIdentityM(childMatrix, 0)
         Matrix.translateM(childMatrix, 0, 0f, 0.53f, 0.01f)
         if (prone) Matrix.rotateM(childMatrix, 0, -48f, 1f, 0f, 0f)
@@ -1143,51 +1328,59 @@ class GlWorldRenderer(
         }
         Matrix.multiplyMM(headAnchor, 0, torsoMat, 0, childMatrix, 0)
 
-        // Sculpted neck cylinder with human skin texture
-        val neckLocal = FloatArray(16)
-        Matrix.setIdentityM(neckLocal, 0)
-        Matrix.translateM(neckLocal, 0, 0f, 0.04f, 0f)
-        Matrix.scaleM(neckLocal, 0, 0.11f, 0.115f, 0.11f)
-        Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, neckLocal, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, 0.04f, 0f)
+        Matrix.scaleM(tmpLocal, 0, 0.11f, 0.115f, 0.11f)
+        Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
         drawMesh(smoothCylMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.16f)
 
-        // High-segment human cranium + 512px realistic face texture
-        val skullLocal = FloatArray(16)
-        Matrix.setIdentityM(skullLocal, 0)
-        Matrix.translateM(skullLocal, 0, 0f, 0.19f, 0.01f)
-        Matrix.scaleM(skullLocal, 0, 0.90f, 1.08f, 0.98f)
-        Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, skullLocal, 0)
+        Matrix.setIdentityM(tmpSkullLocal, 0)
+        Matrix.translateM(tmpSkullLocal, 0, 0f, 0.19f, 0.01f)
+        Matrix.scaleM(tmpSkullLocal, 0, 0.90f, 1.08f, 0.98f)
+        Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpSkullLocal, 0)
         drawMesh(headMesh, childMatrix, "#ffffff", texId = faceTex, specular = 0.22f)
 
-        // Sculpted organic ears
         for (earSide in floatArrayOf(-0.13f, 0.13f)) {
-            val earLocal = FloatArray(16)
-            Matrix.setIdentityM(earLocal, 0)
-            Matrix.translateM(earLocal, 0, earSide, 0.185f, 0f)
-            Matrix.scaleM(earLocal, 0, 0.016f, 0.038f, 0.026f)
-            Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, earLocal, 0)
+            Matrix.setIdentityM(tmpLocal, 0)
+            Matrix.translateM(tmpLocal, 0, earSide, 0.185f, 0f)
+            Matrix.scaleM(tmpLocal, 0, 0.016f, 0.038f, 0.026f)
+            Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
             drawMesh(sphereMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.14f)
         }
 
-        // Level-3 Tactical FAST Helmet + Ear-pro Headset & Boom Mic
+        // Dynamic Helmet Lv.1 - Lv.3 (or tactical hair/cap if Lv.0)
         val hasHeadOverride = decorations.contains("hat") || decorations.contains("crown")
-        if (!hasHeadOverride) {
-            val helmetLocal = FloatArray(16)
-            Matrix.setIdentityM(helmetLocal, 0)
-            Matrix.translateM(helmetLocal, 0, 0f, 0.215f, -0.005f)
-            Matrix.scaleM(helmetLocal, 0, 0.97f, 0.95f, 1.04f)
-            Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, helmetLocal, 0)
-            drawMesh(helmetDomeMesh, childMatrix, colorB, texId = fabricTex, specular = 0.42f)
+        if (!hasHeadOverride && helmetLevel > 0) {
+            val hCol = when (helmetLevel) {
+                3 -> "#24272b"
+                2 -> colorB
+                else -> "#545d63"
+            }
+            Matrix.setIdentityM(tmpLocal, 0)
+            Matrix.translateM(tmpLocal, 0, 0f, 0.215f, -0.005f)
+            Matrix.scaleM(tmpLocal, 0, 0.97f, 0.95f, 1.04f)
+            Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
+            drawMesh(helmetDomeMesh, childMatrix, hCol, texId = fabricTex, specular = 0.42f)
 
             drawBox(headAnchor, -0.148f, 0.19f, -0.01f, 0.032f, 0.095f, 0.12f, "#232824", specular = 0.35f)
             drawBox(headAnchor, 0.148f, 0.19f, -0.01f, 0.032f, 0.095f, 0.12f, "#232824", specular = 0.35f)
-            drawBox(headAnchor, -0.14f, 0.16f, 0.08f, 0.012f, 0.012f, 0.11f, "#181a1c")
-            if (!decorations.contains("visor")) {
+            if (helmetLevel >= 3) {
+                // Iconic Lv.3 Spetsnaz armored faceplate & slit visor
+                drawBox(headAnchor, 0f, 0.19f, 0.145f, 0.24f, 0.16f, 0.045f, "#1e2126", specular = 0.55f)
+                drawBox(headAnchor, 0f, 0.215f, 0.168f, 0.17f, 0.032f, 0.02f, "#101418", specular = 0.85f)
+            } else if (!decorations.contains("visor")) {
                 drawBox(headAnchor, 0f, 0.255f, 0.14f, 0.22f, 0.05f, 0.045f, "#181c1e", specular = 0.72f)
             }
+        } else if (!hasHeadOverride) {
+            // Short natural dark hair cap when helmetLevel == 0
+            Matrix.setIdentityM(tmpLocal, 0)
+            Matrix.translateM(tmpLocal, 0, 0f, 0.225f, -0.01f)
+            Matrix.scaleM(tmpLocal, 0, 0.87f, 0.72f, 0.92f)
+            Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
+            drawMesh(helmetDomeMesh, childMatrix, "#26211c", specular = 0.12f)
         }
 
-        // Articulated Arms + Weapon (with idle breathing sway, ADS shoulder lift, reload drop & kick)
+        // Articulated Arms + Weapon
         val swayY = if (strideFactor > 0.1f) sin(walkPhase * 2f) * 0.015f * strideFactor else breath * 0.008f
         val swayX = if (strideFactor > 0.1f) cos(walkPhase) * 0.018f * strideFactor else 0f
         val gunZ = (if (aiming) 0.33f else 0.28f) - kick
@@ -1198,11 +1391,10 @@ class GlWorldRenderer(
             drawArm(torsoMat, sideX = -0.27f, upperRxDeg = -148f, upperRzDeg = -16f, elbowRxDeg = -20f, sleeveHex = colorA)
             drawArm(torsoMat, sideX = 0.27f, upperRxDeg = -148f, upperRzDeg = 16f, elbowRxDeg = -20f, sleeveHex = colorA)
 
-            val paraMat = FloatArray(16)
             Matrix.setIdentityM(childMatrix, 0)
             Matrix.translateM(childMatrix, 0, 0f, 3.25f, -0.1f)
-            Matrix.multiplyMM(paraMat, 0, torsoMat, 0, childMatrix, 0)
-            drawMesh(parachuteMesh, paraMat, "#ffffff", texId = parachuteTex)
+            Matrix.multiplyMM(tmpPara, 0, torsoMat, 0, childMatrix, 0)
+            drawMesh(parachuteMesh, tmpPara, "#ffffff", texId = parachuteTex)
             drawBoxRot(torsoMat, -0.45f, 1.95f, -0.05f, 0.02f, 2.7f, 0.02f, "#dddddd", 0f, -18f)
             drawBoxRot(torsoMat, 0.45f, 1.95f, -0.05f, 0.02f, 2.7f, 0.02f, "#dddddd", 0f, 18f)
         } else {
@@ -1229,13 +1421,12 @@ class GlWorldRenderer(
                 sleeveHex = colorA
             )
 
-            val gunRoot = FloatArray(16)
             Matrix.setIdentityM(childMatrix, 0)
             Matrix.translateM(childMatrix, 0, gunX, gunY, gunZ)
             if (reloading) Matrix.rotateM(childMatrix, 0, 22f, 0f, 1f, 0f)
             if (kick > 0.01f) Matrix.rotateM(childMatrix, 0, -kick * 28f, 1f, 0f, 0f)
-            Matrix.multiplyMM(gunRoot, 0, torsoMat, 0, childMatrix, 0)
-            drawDetailedGunAtLocal(gunRoot, weaponId, weaponSkin, kick, timeSec, muzzleFlash)
+            Matrix.multiplyMM(tmpGunRoot, 0, torsoMat, 0, childMatrix, 0)
+            drawDetailedGunAtLocal(tmpGunRoot, weaponId, weaponSkin, kick, timeSec, muzzleFlash)
         }
 
         // Character Skin Decorations
@@ -1300,21 +1491,18 @@ class GlWorldRenderer(
         kneeBendDeg: Float,
         pantsHex: String
     ) {
-        val hipMat = FloatArray(16)
+        val hipMat = tmpHip
         Matrix.setIdentityM(childMatrix, 0)
         Matrix.translateM(childMatrix, 0, sideX, -0.04f, 0f)
         Matrix.rotateM(childMatrix, 0, swingDeg, 1f, 0f, 0f)
         Matrix.multiplyMM(hipMat, 0, pelvisMat, 0, childMatrix, 0)
 
-        // Tapered thigh
-        val thighLocal = FloatArray(16)
-        Matrix.setIdentityM(thighLocal, 0)
-        Matrix.translateM(thighLocal, 0, 0f, -0.22f, 0f)
-        Matrix.multiplyMM(childMatrix, 0, hipMat, 0, thighLocal, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.22f, 0f)
+        Matrix.multiplyMM(childMatrix, 0, hipMat, 0, tmpLocal, 0)
         drawMesh(thighMesh, childMatrix, pantsHex, texId = fabricTex)
 
-        // Knee Joint + Tactical Knee Pad
-        val kneeMat = FloatArray(16)
+        val kneeMat = tmpKnee
         Matrix.setIdentityM(childMatrix, 0)
         Matrix.translateM(childMatrix, 0, 0f, -0.44f, 0f)
         Matrix.rotateM(childMatrix, 0, kneeBendDeg, 1f, 0f, 0f)
@@ -1322,26 +1510,21 @@ class GlWorldRenderer(
 
         drawBox(kneeMat, 0f, 0.0f, 0.07f, 0.13f, 0.12f, 0.05f, "#1c201b")
 
-        // Tapered shin/calf
-        val shinLocal = FloatArray(16)
-        Matrix.setIdentityM(shinLocal, 0)
-        Matrix.translateM(shinLocal, 0, 0f, -0.21f, 0f)
-        Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, shinLocal, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.21f, 0f)
+        Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, tmpLocal, 0)
         drawMesh(shinMesh, childMatrix, pantsHex, texId = fabricTex)
 
-        // Sculpted Combat Boot (anklet cylinder + rounded toe box + tread sole)
-        val bootAnkle = FloatArray(16)
-        Matrix.setIdentityM(bootAnkle, 0)
-        Matrix.translateM(bootAnkle, 0, 0f, -0.37f, 0f)
-        Matrix.scaleM(bootAnkle, 0, 0.118f, 0.14f, 0.125f)
-        Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, bootAnkle, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.37f, 0f)
+        Matrix.scaleM(tmpLocal, 0, 0.118f, 0.14f, 0.125f)
+        Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, tmpLocal, 0)
         drawMesh(smoothCylMesh, childMatrix, "#1e1c19", specular = 0.24f)
 
-        val toeBox = FloatArray(16)
-        Matrix.setIdentityM(toeBox, 0)
-        Matrix.translateM(toeBox, 0, 0f, -0.43f, 0.055f)
-        Matrix.scaleM(toeBox, 0, 0.068f, 0.045f, 0.125f)
-        Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, toeBox, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.43f, 0.055f)
+        Matrix.scaleM(tmpLocal, 0, 0.068f, 0.045f, 0.125f)
+        Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, tmpLocal, 0)
         drawMesh(sphereMesh, childMatrix, "#1a1816", specular = 0.28f)
         drawBox(kneeMat, 0f, -0.47f, 0.055f, 0.135f, 0.028f, 0.24f, "#0d0d0c")
     }
@@ -1354,45 +1537,38 @@ class GlWorldRenderer(
         elbowRxDeg: Float,
         sleeveHex: String
     ) {
-        val shMat = FloatArray(16)
+        val shMat = tmpSh
         Matrix.setIdentityM(childMatrix, 0)
         Matrix.translateM(childMatrix, 0, sideX, 0.42f, 0f)
         Matrix.rotateM(childMatrix, 0, upperRxDeg, 1f, 0f, 0f)
         Matrix.rotateM(childMatrix, 0, upperRzDeg, 0f, 0f, 1f)
         Matrix.multiplyMM(shMat, 0, torsoMat, 0, childMatrix, 0)
 
-        // Shoulder deltoid joint
-        val shLocal = FloatArray(16)
-        Matrix.setIdentityM(shLocal, 0)
-        Matrix.scaleM(shLocal, 0, 0.078f, 0.078f, 0.078f)
-        Matrix.multiplyMM(childMatrix, 0, shMat, 0, shLocal, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.scaleM(tmpLocal, 0, 0.078f, 0.078f, 0.078f)
+        Matrix.multiplyMM(childMatrix, 0, shMat, 0, tmpLocal, 0)
         drawMesh(sphereMesh, childMatrix, sleeveHex, texId = fabricTex)
 
-        // Tapered anatomical upper arm sleeve
-        val upLocal = FloatArray(16)
-        Matrix.setIdentityM(upLocal, 0)
-        Matrix.translateM(upLocal, 0, 0f, -0.15f, 0f)
-        Matrix.multiplyMM(childMatrix, 0, shMat, 0, upLocal, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.15f, 0f)
+        Matrix.multiplyMM(childMatrix, 0, shMat, 0, tmpLocal, 0)
         drawMesh(armUpperMesh, childMatrix, sleeveHex, texId = fabricTex)
 
-        // Elbow Joint + Organic Forearm (skinTex) + Rounded Tactical Glove
-        val elMat = FloatArray(16)
+        val elMat = tmpEl
         Matrix.setIdentityM(childMatrix, 0)
         Matrix.translateM(childMatrix, 0, 0f, -0.30f, 0f)
         Matrix.rotateM(childMatrix, 0, elbowRxDeg, 1f, 0f, 0f)
         Matrix.multiplyMM(elMat, 0, shMat, 0, childMatrix, 0)
 
-        val faLocal = FloatArray(16)
-        Matrix.setIdentityM(faLocal, 0)
-        Matrix.translateM(faLocal, 0, 0f, -0.13f, 0f)
-        Matrix.multiplyMM(childMatrix, 0, elMat, 0, faLocal, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.13f, 0f)
+        Matrix.multiplyMM(childMatrix, 0, elMat, 0, tmpLocal, 0)
         drawMesh(armForeMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.16f)
 
-        val gloveLocal = FloatArray(16)
-        Matrix.setIdentityM(gloveLocal, 0)
-        Matrix.translateM(gloveLocal, 0, 0f, -0.28f, 0.01f)
-        Matrix.scaleM(gloveLocal, 0, 0.05f, 0.06f, 0.052f)
-        Matrix.multiplyMM(childMatrix, 0, elMat, 0, gloveLocal, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.28f, 0.01f)
+        Matrix.scaleM(tmpLocal, 0, 0.05f, 0.06f, 0.052f)
+        Matrix.multiplyMM(childMatrix, 0, elMat, 0, tmpLocal, 0)
         drawMesh(sphereMesh, childMatrix, "#1e201d", texId = fabricTex, specular = 0.22f)
     }
 
@@ -1510,11 +1686,10 @@ class GlWorldRenderer(
         uvOffsetX: Float = 0f,
         specular: Float = 0.2f
     ) {
-        val local = FloatArray(16)
-        Matrix.setIdentityM(local, 0)
-        Matrix.translateM(local, 0, x, y, z)
-        Matrix.scaleM(local, 0, w, h, d)
-        Matrix.multiplyMM(childMatrix, 0, parent, 0, local, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        Matrix.scaleM(tmpLocal, 0, w, h, d)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
         val em = if (emissive) (customEmissive ?: colorHex) else "#000000"
         drawMesh(boxMesh, childMatrix, colorHex, emissiveHex = em, texId = texId, uvOffsetX = uvOffsetX, specular = specular)
     }
@@ -1529,13 +1704,12 @@ class GlWorldRenderer(
         emissive: Boolean = false,
         texId: Int = whiteTex
     ) {
-        val local = FloatArray(16)
-        Matrix.setIdentityM(local, 0)
-        Matrix.translateM(local, 0, x, y, z)
-        if (rxDeg != 0f) Matrix.rotateM(local, 0, rxDeg, 1f, 0f, 0f)
-        if (rzDeg != 0f) Matrix.rotateM(local, 0, rzDeg, 0f, 0f, 1f)
-        Matrix.scaleM(local, 0, w, h, d)
-        Matrix.multiplyMM(childMatrix, 0, parent, 0, local, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        if (rxDeg != 0f) Matrix.rotateM(tmpLocal, 0, rxDeg, 1f, 0f, 0f)
+        if (rzDeg != 0f) Matrix.rotateM(tmpLocal, 0, rzDeg, 0f, 0f, 1f)
+        Matrix.scaleM(tmpLocal, 0, w, h, d)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
         drawMesh(boxMesh, childMatrix, colorHex, emissiveHex = if (emissive) colorHex else "#000000", texId = texId)
     }
 
@@ -1546,12 +1720,11 @@ class GlWorldRenderer(
         colorHex: String,
         rzDeg: Float
     ) {
-        val local = FloatArray(16)
-        Matrix.setIdentityM(local, 0)
-        Matrix.translateM(local, 0, x, y, z)
-        Matrix.rotateM(local, 0, rzDeg, 0f, 0f, 1f)
-        Matrix.scaleM(local, 0, r, h, r)
-        Matrix.multiplyMM(childMatrix, 0, parent, 0, local, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        Matrix.rotateM(tmpLocal, 0, rzDeg, 0f, 0f, 1f)
+        Matrix.scaleM(tmpLocal, 0, r, h, r)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
         drawMesh(mountainMesh, childMatrix, colorHex)
     }
 
@@ -1562,12 +1735,11 @@ class GlWorldRenderer(
         colorHex: String,
         emissive: Boolean = false
     ) {
-        val local = FloatArray(16)
-        Matrix.setIdentityM(local, 0)
-        Matrix.translateM(local, 0, x, y, z)
-        Matrix.rotateM(local, 0, 90f, 1f, 0f, 0f)
-        Matrix.scaleM(local, 0, diameter, len, diameter)
-        Matrix.multiplyMM(childMatrix, 0, parent, 0, local, 0)
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        Matrix.rotateM(tmpLocal, 0, 90f, 1f, 0f, 0f)
+        Matrix.scaleM(tmpLocal, 0, diameter, len, diameter)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
         drawMesh(cylMesh, childMatrix, colorHex, emissiveHex = if (emissive) colorHex else "#000000", specular = 0.6f)
     }
 
@@ -1576,6 +1748,14 @@ class GlWorldRenderer(
         Matrix.setIdentityM(tmpTrans, 0)
         Matrix.translateM(tmpTrans, 0, x, y, z)
         return tmpTrans
+    }
+
+    private fun parseRgbCached(hex: String, fallback: Int = Color.WHITE): FloatArray {
+        colorCache[hex]?.let { return it }
+        val col = GameCatalog.parseColorInt(hex, fallback)
+        val arr = floatArrayOf(Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f)
+        if (colorCache.size < 256) colorCache[hex] = arr
+        return arr
     }
 
     private fun drawMesh(
@@ -1592,11 +1772,11 @@ class GlWorldRenderer(
         GLES20.glUniformMatrix4fv(uMvp, 1, false, mvpMatrix, 0)
         GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0)
 
-        val col = GameCatalog.parseColorInt(colorHex)
-        GLES20.glUniform4f(uColor, Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f, alpha)
+        val rgb = parseRgbCached(colorHex)
+        GLES20.glUniform4f(uColor, rgb[0], rgb[1], rgb[2], alpha)
 
-        val em = GameCatalog.parseColorInt(emissiveHex, Color.BLACK)
-        GLES20.glUniform3f(uEmissive, Color.red(em) / 255f, Color.green(em) / 255f, Color.blue(em) / 255f)
+        val emRgb = parseRgbCached(emissiveHex, Color.BLACK)
+        GLES20.glUniform3f(uEmissive, emRgb[0], emRgb[1], emRgb[2])
         GLES20.glUniform2f(uUvOffset, uvOffsetX, 0f)
         GLES20.glUniform1f(uSpecular, specular)
 
@@ -1651,6 +1831,8 @@ class GlWorldRenderer(
         private const val VERTEX_SHADER = """
             uniform mat4 uMvpMatrix;
             uniform mat4 uModelMatrix;
+            uniform float uWindTime;
+            uniform float uWindStrength;
             attribute vec3 aPosition;
             attribute vec3 aNormal;
             attribute vec2 aTexCoord;
@@ -1659,8 +1841,14 @@ class GlWorldRenderer(
             varying vec2 vTexCoord;
             varying float vDepth;
             void main() {
-                vec4 worldPos = uModelMatrix * vec4(aPosition, 1.0);
-                vec4 clip = uMvpMatrix * vec4(aPosition, 1.0);
+                vec3 pos = aPosition;
+                if (uWindStrength > 0.0 && aTexCoord.y < 0.55) {
+                    float sway = sin(uWindTime * 2.4 + pos.x * 0.32 + pos.z * 0.25) * uWindStrength * (1.0 - aTexCoord.y);
+                    pos.x += sway;
+                    pos.z += sway * 0.45;
+                }
+                vec4 worldPos = uModelMatrix * vec4(pos, 1.0);
+                vec4 clip = uMvpMatrix * vec4(pos, 1.0);
                 gl_Position = clip;
                 vWorldPos = worldPos.xyz;
                 vWorldNormal = normalize(mat3(uModelMatrix) * aNormal);

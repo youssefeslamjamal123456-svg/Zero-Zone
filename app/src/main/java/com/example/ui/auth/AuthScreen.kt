@@ -82,6 +82,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -131,18 +132,26 @@ fun attemptAutoSignIn(
     scope.launch {
         try {
             val activityContext = context.findActivity() ?: context
-            val cred = withTimeoutOrNull(2800L) {
+            val cred = withTimeoutOrNull(3500L) {
                 credentialManager.getCredential(activityContext, request).credential
             }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                val authRes = withTimeoutOrNull(7000L) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
+                withContext(Dispatchers.Main) {
+                    if (authRes?.user != null || Firebase.auth.currentUser != null) {
+                        onAuthSuccess()
+                    } else {
+                        onUnauthenticated()
+                    }
+                }
             } else {
-                onUnauthenticated()
+                withContext(Dispatchers.Main) { onUnauthenticated() }
             }
         } catch (_: Exception) {
-            onUnauthenticated()
+            withContext(Dispatchers.Main) { onUnauthenticated() }
         }
     }
 }
@@ -188,17 +197,33 @@ fun onGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(activityContext, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+            val credResult = withTimeoutOrNull(14000L) {
+                credentialManager.getCredential(activityContext, request).credential
+            }
+            if (credResult == null) {
+                withContext(Dispatchers.Main) {
+                    onAuthError("انتهت مهلة نافذة Google — تأكد من الإنترنت أو ادخل باسمك مباشرة بالأسفل.")
+                }
+                return@launch
+            }
+            if (credResult is CustomCredential && credResult.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val token = GoogleIdTokenCredential.createFrom(credResult.data).idToken
+                val signedIn = withTimeoutOrNull(12000L) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
+                withContext(Dispatchers.Main) {
+                    if (signedIn?.user != null || Firebase.auth.currentUser != null) {
+                        onAuthSuccess()
+                    } else {
+                        onAuthError("تعذر إكمال المصادقة مع الخادم (انتهت المهلة) — ادخل بالأسفل الآن.")
+                    }
+                }
             } else {
-                onAuthError("نوع بيانات اعتماد غير متوقع")
+                withContext(Dispatchers.Main) { onAuthError("نوع بيانات اعتماد غير متوقع") }
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            withContext(Dispatchers.Main) { onAuthCancelled() }
         } catch (primaryEx: Exception) {
             Log.w("Auth", "Primary GetSignInWithGoogleOption failed, trying GetGoogleIdOption fallback", primaryEx)
             try {
@@ -210,20 +235,30 @@ fun onGoogleSignInClicked(
                 val fallbackRequest = GetCredentialRequest.Builder()
                     .addCredentialOption(fallbackOption)
                     .build()
-                val fallbackCred = credentialManager.getCredential(activityContext, fallbackRequest).credential
+                val fallbackCred = withTimeoutOrNull(12000L) {
+                    credentialManager.getCredential(activityContext, fallbackRequest).credential
+                }
                 if (fallbackCred is CustomCredential && fallbackCred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(fallbackCred.data).idToken
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                    onAuthSuccess()
+                    val signedIn = withTimeoutOrNull(12000L) {
+                        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (signedIn?.user != null || Firebase.auth.currentUser != null) {
+                            onAuthSuccess()
+                        } else {
+                            onAuthError("انتهت مهلة الاتصال بالسيرفر — يمكنك اللعب مباشرة بالاسم بالأسفل.")
+                        }
+                    }
                 } else {
-                    onAuthError(formatArabicAuthError(primaryEx))
+                    withContext(Dispatchers.Main) { onAuthError(formatArabicAuthError(primaryEx)) }
                 }
             } catch (cancelEx: GetCredentialCancellationException) {
                 Log.w("Auth", "Fallback Google Sign-In cancelled: ${cancelEx.message}", cancelEx)
-                onAuthCancelled()
+                withContext(Dispatchers.Main) { onAuthCancelled() }
             } catch (fallbackEx: Exception) {
                 Log.e("Auth", "Google Sign-In failed", fallbackEx)
-                onAuthError(formatArabicAuthError(primaryEx))
+                withContext(Dispatchers.Main) { onAuthError(formatArabicAuthError(primaryEx)) }
             }
         }
     }
@@ -260,7 +295,7 @@ fun AuthScreen(
     val lastCreds = remember(context) { LocalAccountStore.getLastEnteredCredentials(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var showLocalFallback by remember { mutableStateOf(!hasFirebase) }
+    var showLocalFallback by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var playerName by remember { mutableStateOf(lastCreds.first) }
     var gmailInput by remember { mutableStateOf(lastCreds.second) }
@@ -282,8 +317,8 @@ fun AuthScreen(
             .background(TacticalBg)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_zone_zero_hero),
-            contentDescription = "خلفية لعبة منطقة الصفر",
+            painter = painterResource(id = R.drawable.zone_zero_cover_1796817981158),
+            contentDescription = "صورة غلاف لعبة منطقة الصفر",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
@@ -358,7 +393,7 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "ZONE ZERO • منطقة الصفر",
+                        text = "STRIKE ZONE • منطقة الاشتباك",
                         style = MaterialTheme.typography.headlineSmall,
                         color = AmberGold,
                         fontWeight = FontWeight.ExtraBold
@@ -424,9 +459,15 @@ fun AuthScreen(
                         ) {
                             if (isLoading) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.size(20.dp),
                                     color = Color(0xFF14120A),
                                     strokeWidth = 2.5.dp
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(
+                                    text = "جاري تسجيل الدخول...",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
                                 )
                             } else {
                                 Icon(

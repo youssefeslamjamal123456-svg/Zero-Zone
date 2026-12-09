@@ -32,15 +32,18 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class LobbyTab(val code: String, val title: String) {
     PLAY("p", "🎮 لعب"),
+    PASS("b", "🎖️ رويال باس"),
     ROOMS("r", "🌐 رومات"),
     FRIENDS("f", "👥 أصدقاء"),
     ZZC_STORE("z", "⚡ شحن ZC"),
@@ -58,9 +61,19 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+data class GachaDropUi(
+    val label: String,
+    val rarity: Int,
+    val isDuplicate: Boolean = false,
+    val skin: SkinItem? = null
+)
+
 data class GachaResultUi(
     val title: String,
     val lines: List<String>,
+    val drops: List<GachaDropUi> = emptyList(),
+    val themeHexA: String = "#ffb020",
+    val themeHexB: String = "#ff6a00",
     val replayAction: (() -> Unit)? = null
 )
 
@@ -112,6 +125,9 @@ class GameViewModel(
     private val _foundFriend = MutableStateFlow<FriendLookup?>(null)
     val foundFriend: StateFlow<FriendLookup?> = _foundFriend.asStateFlow()
 
+    private val _friendsPresence = MutableStateFlow<Map<String, FriendLookup>>(emptyMap())
+    val friendsPresence: StateFlow<Map<String, FriendLookup>> = _friendsPresence.asStateFlow()
+
     private val _matchResultRecorded = MutableStateFlow(false)
     private val _lastCoinsAwarded = MutableStateFlow(0)
     val lastCoinsAwarded: StateFlow<Int> = _lastCoinsAwarded.asStateFlow()
@@ -129,10 +145,11 @@ class GameViewModel(
 
     private var liveSyncJob: Job? = null
     private var launchedRoomId: String? = null
+    private var isForeground: Boolean = true
     private val rng = Random(System.currentTimeMillis())
 
     val profileState: StateFlow<UiState<PlayerProfile>> = combine(
-        repository.observeProfile(currentUserId),
+        repository.observeProfile(currentUserId).onStart { emit(null) },
         _profileInitError
     ) { profile, initErr ->
         when {
@@ -204,16 +221,45 @@ class GameViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            friendships.collect { list ->
+                if (isOnlineAvailable && list.any { it.status == "accepted" }) {
+                    refreshFriendsPresence()
+                }
+            }
+        }
+        viewModelScope.launch {
+            var tick = 0
+            while (isActive) {
+                delay(10_000L)
+                tick++
+                if (!isOnlineAvailable) continue
+                if (isForeground && (_selectedTab.value == LobbyTab.FRIENDS || _selectedTab.value == LobbyTab.ROOMS)) {
+                    refreshFriendsPresence()
+                }
+                if (isForeground && tick % 4 == 0) {
+                    publishCurrentPresence(online = true)
+                }
+            }
+        }
     }
 
     fun retryProfileInitialization() {
         _profileInitError.value = null
         viewModelScope.launch {
-            val res = repository.ensureProfileInitialized(currentUserId, displayName)
-            res.onFailure {
-                val msg = "تعذر تهيئة الملف الشخصي السحابي: ${it.localizedMessage ?: "تحقق من اتصال الإنترنت"}"
+            val res = withTimeoutOrNull(8500L) {
+                repository.ensureProfileInitialized(currentUserId, displayName)
+            }
+            if (res == null) {
+                val msg = "تعذر الاتصال بالسحابة حالياً — يمكنك المحاولة مجدداً أو الدخول أوفلاين بالأسفل"
                 _profileInitError.value = msg
                 _bannerMessage.value = msg
+            } else {
+                res.onFailure {
+                    val msg = "تعذر تهيئة الملف الشخصي السحابي: ${it.localizedMessage ?: "تحقق من اتصال الإنترنت"}"
+                    _profileInitError.value = msg
+                    _bannerMessage.value = msg
+                }
             }
         }
     }
@@ -223,6 +269,51 @@ class GameViewModel(
         _selectedPackId.value = null
         _previewSkinId.value = null
         _bannerMessage.value = null
+        if (tab == LobbyTab.FRIENDS || tab == LobbyTab.ROOMS) {
+            refreshFriendsPresence()
+        }
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        isForeground = foreground
+        if (foreground) {
+            publishCurrentPresence(online = true)
+            if (_selectedTab.value == LobbyTab.FRIENDS || _selectedTab.value == LobbyTab.ROOMS) {
+                refreshFriendsPresence()
+            }
+        } else {
+            publishCurrentPresence(online = false, overrideStatus = "offline")
+        }
+    }
+
+    private fun publishCurrentPresence(online: Boolean, overrideStatus: String? = null) {
+        if (!isOnlineAvailable) return
+        val profile = (profileState.value as? UiState.Success)?.data ?: return
+        val status = overrideStatus ?: when {
+            !online -> "offline"
+            _inMatch.value -> "playing"
+            else -> "lobby"
+        }
+        val roomCode = _activeRoomCode.value.orEmpty()
+        viewModelScope.launch {
+            socialRepository.updatePresence(profile, online = online, activityStatus = status, roomCode = roomCode)
+        }
+    }
+
+    fun refreshFriendsPresence() {
+        if (!isOnlineAvailable) return
+        val codes = friendships.value
+            .filter { it.status == "accepted" }
+            .map { it.otherCode(currentUserId) }
+            .filter { it.length >= 3 }
+            .distinct()
+        if (codes.isEmpty()) return
+        viewModelScope.launch {
+            val map = socialRepository.fetchFriendsPresence(codes)
+            if (map.isNotEmpty()) {
+                _friendsPresence.value = map
+            }
+        }
     }
 
     fun openPack(packId: String?) {
@@ -373,6 +464,8 @@ class GameViewModel(
         var pity = (pityMap[suitId] as? Number)?.toInt() ?: 0
         var sCoins = (suitCoinsMap[suitId] as? Number)?.toInt() ?: 0
         val lines = mutableListOf<String>()
+        val drops = mutableListOf<GachaDropUi>()
+        val suitMeta = GameCatalog.SUIT_SETS.firstOrNull { it.id == suitId }
 
         for (i in 0 until count) {
             pity++
@@ -388,7 +481,9 @@ class GameViewModel(
                 else -> {
                     val m = 1 + rng.nextInt(2)
                     mats += m
-                    lines.add("🔩 خامات ×$m")
+                    val lbl = "🔩 خامات تطوير ×$m"
+                    lines.add(lbl)
+                    drops.add(GachaDropUi(label = lbl, rarity = 1))
                     null
                 }
             }
@@ -399,10 +494,14 @@ class GameViewModel(
                 if (owned.contains(dropped.id)) {
                     val refundTokens = listOf(5, 10, 30, 80)[dropped.rarity.coerceIn(0, 3)]
                     sCoins += refundTokens
-                    lines.add("${dropped.name} (مكرر +$refundTokens🔶)")
+                    val lbl = "${dropped.name} (مكرر +$refundTokens🔶)"
+                    lines.add(lbl)
+                    drops.add(GachaDropUi(label = lbl, rarity = dropped.rarity, isDuplicate = true, skin = dropped))
                 } else {
                     owned.add(dropped.id)
-                    lines.add("✨ ${dropped.name}")
+                    val lbl = "✨ ${dropped.name}"
+                    lines.add(lbl)
+                    drops.add(GachaDropUi(label = lbl, rarity = dropped.rarity, isDuplicate = false, skin = dropped))
                 }
             }
         }
@@ -419,8 +518,11 @@ class GameViewModel(
             )
         )
         _gachaResult.value = GachaResultUi(
-            title = "🎁 النتيجة",
+            title = "🎁 فتح صندوق ${suitMeta?.name ?: "البدلة الأسطورية"}",
             lines = lines,
+            drops = drops,
+            themeHexA = suitMeta?.colorA ?: "#ffb020",
+            themeHexB = suitMeta?.colorB ?: "#ff6a00",
             replayAction = {
                 val latest = (profileState.value as? UiState.Success)?.data ?: return@GachaResultUi
                 openSuitPack(latest, suitId, count)
@@ -460,6 +562,7 @@ class GameViewModel(
         var mats = profile.materials
         val owned = profile.ownedSkins.toMutableList()
         val lines = mutableListOf<String>()
+        val drops = mutableListOf<GachaDropUi>()
         val weights = if (crate.cost >= 1000) listOf(10f, 30f, 40f, 20f) else listOf(40f, 35f, 20f, 5f)
 
         for (i in 0 until count) {
@@ -468,7 +571,9 @@ class GameViewModel(
                 roll < 3f -> GameCatalog.findSkin("${crate.id}w")
                 roll < 8f -> {
                     mats += 2
-                    lines.add("🔩 خامات ×2")
+                    val lbl = "🔩 خامات تطوير ×2"
+                    lines.add(lbl)
+                    drops.add(GachaDropUi(label = lbl, rarity = 1))
                     null
                 }
                 else -> {
@@ -487,10 +592,14 @@ class GameViewModel(
                 if (owned.contains(picked.id)) {
                     val refund = (crate.cost * 0.2f).roundToInt()
                     coins += refund
-                    lines.add("${picked.name} (مكرر +$refund🪙)")
+                    val lbl = "${picked.name} (مكرر +$refund🪙)"
+                    lines.add(lbl)
+                    drops.add(GachaDropUi(label = lbl, rarity = picked.rarity, isDuplicate = true, skin = picked))
                 } else {
                     owned.add(picked.id)
-                    lines.add("✨ ${picked.name}")
+                    val lbl = "✨ ${picked.name}"
+                    lines.add(lbl)
+                    drops.add(GachaDropUi(label = lbl, rarity = picked.rarity, isDuplicate = false, skin = picked))
                 }
             }
         }
@@ -503,12 +612,45 @@ class GameViewModel(
             )
         )
         _gachaResult.value = GachaResultUi(
-            title = "🎁 النتيجة",
+            title = "🎁 فتح ${crate.name}",
             lines = lines,
+            drops = drops,
+            themeHexA = "#ffb020",
+            themeHexB = "#ff6a00",
             replayAction = {
                 val latest = (profileState.value as? UiState.Success)?.data ?: return@GachaResultUi
                 openCrate(latest, crateId, count)
             }
+        )
+    }
+
+    fun claimPassReward(
+        profile: PlayerProfile,
+        rewardId: String,
+        reqKills: Long = 0L,
+        reqWins: Long = 0L,
+        reqMatches: Long = 0L,
+        reqLevel: Int = 1,
+        rewardCoins: Long = 0L,
+        rewardZzc: Long = 0L,
+        rewardMaterials: Long = 0L
+    ) {
+        if (profile.ownedSkins.contains(rewardId)) return
+        if (profile.totalKills < reqKills || profile.totalWins < reqWins ||
+            profile.totalMatches < reqMatches || profile.accountLevel() < reqLevel
+        ) {
+            _bannerMessage.value = "⚠️ أكمل متطلبات المهمة أولاً لاستلام المكافأة"
+            return
+        }
+        val nextOwned = (profile.ownedSkins + rewardId).distinct()
+        updateFields(
+            mapOf(
+                "ownedSkins" to nextOwned,
+                "coins" to (profile.coins + rewardCoins),
+                "zzc" to (profile.zzc + rewardZzc),
+                "materials" to (profile.materials + rewardMaterials)
+            ),
+            successMsg = "🎖️ تم استلام المكافأة!"
         )
     }
 
@@ -532,10 +674,36 @@ class GameViewModel(
         updateFields(mapOf("settings" to updated.toFirestoreMap()))
     }
 
-    fun saveHudOffset(profile: PlayerProfile, buttonId: String, xFraction: Float, yFraction: Float) {
+    fun saveHudOffset(
+        profile: PlayerProfile,
+        buttonId: String,
+        xFraction: Float,
+        yFraction: Float,
+        scale: Float = 1f
+    ) {
         val updated = profile.hudPositions.toMutableMap()
-        updated[buttonId] = mapOf("x" to xFraction.toDouble(), "y" to yFraction.toDouble())
+        updated[buttonId] = mapOf(
+            "x" to xFraction.toDouble(),
+            "y" to yFraction.toDouble(),
+            "s" to scale.coerceIn(0.65f, 1.65f).toDouble()
+        )
         updateFields(mapOf("hudPositions" to updated))
+    }
+
+    fun scaleAllHudButtons(
+        profile: PlayerProfile,
+        scale: Float,
+        defaults: Map<String, Pair<Float, Float>>
+    ) {
+        val clamped = scale.coerceIn(0.65f, 1.65f).toDouble()
+        val updated = profile.hudPositions.toMutableMap()
+        defaults.forEach { (id, defPos) ->
+            val cur = updated[id]
+            val x = (cur?.get("x") as? Number)?.toDouble() ?: defPos.first.toDouble()
+            val y = (cur?.get("y") as? Number)?.toDouble() ?: defPos.second.toDouble()
+            updated[id] = mapOf("x" to x, "y" to y, "s" to clamped)
+        }
+        updateFields(mapOf("hudPositions" to updated), successMsg = "✅ تم ضبط حجم كل أزرار التحكم")
     }
 
     fun resetHudOffsets() {
@@ -581,6 +749,7 @@ class GameViewModel(
         )
         simulation.startMatch(cfg)
         _inMatch.value = true
+        publishCurrentPresence(online = true, overrideStatus = "playing")
     }
 
     fun quickOnlineMatch(profile: PlayerProfile) {
@@ -684,6 +853,7 @@ class GameViewModel(
         )
         simulation.startMatch(cfg)
         _inMatch.value = true
+        publishCurrentPresence(online = true, overrideStatus = "playing")
         startLiveMultiplayerSync(room.id)
     }
 
@@ -777,6 +947,38 @@ class GameViewModel(
         }
     }
 
+    fun quickInviteFriendToRoom(profile: PlayerProfile, pairId: String, friendName: String) {
+        val existingCode = _activeRoomCode.value
+        if (!existingCode.isNullOrBlank()) {
+            viewModelScope.launch {
+                socialRepository.sendRoomInvite(pairId, existingCode)
+                    .onSuccess { _bannerMessage.value = "📩 تم إرسال دعوة الروم ($existingCode) إلى $friendName!" }
+            }
+            return
+        }
+        viewModelScope.launch {
+            val res = socialRepository.createRoom(
+                profile = profile,
+                roomName = "معركة ${profile.displayName.take(12)}",
+                mode = _selectedMode.value,
+                mapIndex = profile.selectedMap.toInt().coerceIn(0, 2),
+                fillBots = true,
+                publicRoom = false,
+                maxPlayers = 40
+            )
+            res.onSuccess { code ->
+                launchedRoomId = null
+                _activeRoomCode.value = code
+                _selectedTab.value = LobbyTab.ROOMS
+                socialRepository.sendRoomInvite(pairId, code)
+                publishCurrentPresence(online = true, overrideStatus = "lobby")
+                _bannerMessage.value = "🏠 تم إنشاء روم ($code) وإرسال الدعوة إلى $friendName!"
+            }.onFailure {
+                _bannerMessage.value = "⚠️ ${it.localizedMessage ?: "تعذر إنشاء الروم للدعوة"}"
+            }
+        }
+    }
+
     private fun resetMatchTrackers() {
         _matchResultRecorded.value = false
         _lastCoinsAwarded.value = 0
@@ -811,7 +1013,10 @@ class GameViewModel(
                 socialRepository.leaveRoom(code, currentUserId)
                 _activeRoomCode.value = null
                 launchedRoomId = null
+                publishCurrentPresence(online = true, overrideStatus = "lobby")
             }
+        } else {
+            publishCurrentPresence(online = true, overrideStatus = "lobby")
         }
     }
 

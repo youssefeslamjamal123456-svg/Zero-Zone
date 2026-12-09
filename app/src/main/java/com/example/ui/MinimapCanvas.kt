@@ -93,6 +93,34 @@ fun MinimapCanvas(
             )
         }
 
+        // Field Vending Machines (cyan shopping kiosks)
+        for (vm in snapshot.vendingMachines) {
+            val vx = vm.x * k
+            val vz = vm.z * k
+            drawRect(
+                color = Color(0xFF00E5FF),
+                topLeft = Offset(vx - 3.6f, vz - 3.6f),
+                size = Size(7.2f, 7.2f)
+            )
+            drawRect(
+                color = Color.White,
+                topLeft = Offset(vx - 3.6f, vz - 3.6f),
+                size = Size(7.2f, 7.2f),
+                style = Stroke(width = 1.1f)
+            )
+        }
+
+        // Death Loot Crates (emerald squares)
+        for (dc in snapshot.deathCrates) {
+            val cx = dc.x * k
+            val cz = dc.z * k
+            drawRect(
+                color = Color(0xFF44EE77),
+                topLeft = Offset(cx - 2.4f, cz - 2.4f),
+                size = Size(4.8f, 4.8f)
+            )
+        }
+
         // Air Drop crate icon
         if (snapshot.supplyDropX != null && snapshot.supplyDropZ != null) {
             val dx = snapshot.supplyDropX * k

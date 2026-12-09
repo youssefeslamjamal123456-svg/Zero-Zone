@@ -58,7 +58,7 @@
     },
     "FriendLookup": {
       "title": "FriendLookup",
-      "description": "Public non-PII friend code index for looking up players by friendCode.",
+      "description": "Public non-PII friend code index for looking up players by friendCode and tracking online presence / last seen.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -68,6 +68,10 @@
         "equippedChar": { "type": "string" },
         "totalWins": { "type": "integer" },
         "totalKills": { "type": "integer" },
+        "online": { "type": "boolean" },
+        "activityStatus": { "type": "string", "enum": ["lobby", "playing", "offline"] },
+        "currentRoomCode": { "type": "string" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "friendCode", "displayName", "level", "equippedChar", "totalWins", "totalKills", "updatedAt"]

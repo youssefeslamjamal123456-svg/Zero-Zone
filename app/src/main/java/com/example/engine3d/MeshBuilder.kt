@@ -153,6 +153,69 @@ object MeshBuilder {
         return toBuffer(v.toFloatArray())
     }
 
+    /**
+     * Pre-batched N-S and E-W asphalt highways following 3D heightmap terrain (1 draw call instead of 56).
+     */
+    fun batchedCrossroads(mapIndex: Int): GlMesh {
+        val v = ArrayList<Float>(60 * 6 * FLOATS_PER_VERTEX)
+        val halfW = 4.5f
+        for (seg in 1..28) {
+            val z0 = seg * 10f - 5.2f
+            val z1 = seg * 10f + 5.2f
+            val y0 = TerrainField.heightAt(150f, z0, mapIndex) + 0.05f
+            val y1 = TerrainField.heightAt(150f, z1, mapIndex) + 0.05f
+            v.pushSmoothVert(150f - halfW, y0, z0, 0f, 1f, 0f, 0f, 0f)
+            v.pushSmoothVert(150f - halfW, y1, z1, 0f, 1f, 0f, 0f, 1f)
+            v.pushSmoothVert(150f + halfW, y1, z1, 0f, 1f, 0f, 1f, 1f)
+            v.pushSmoothVert(150f - halfW, y0, z0, 0f, 1f, 0f, 0f, 0f)
+            v.pushSmoothVert(150f + halfW, y1, z1, 0f, 1f, 0f, 1f, 1f)
+            v.pushSmoothVert(150f + halfW, y0, z0, 0f, 1f, 0f, 1f, 0f)
+
+            if (seg != 15) {
+                val x0 = seg * 10f - 5.2f
+                val x1 = seg * 10f + 5.2f
+                val hy0 = TerrainField.heightAt(x0, 150f, mapIndex) + 0.045f
+                val hy1 = TerrainField.heightAt(x1, 150f, mapIndex) + 0.045f
+                v.pushSmoothVert(x0, hy0, 150f + halfW, 0f, 1f, 0f, 0f, 0f)
+                v.pushSmoothVert(x1, hy1, 150f + halfW, 0f, 1f, 0f, 0f, 1f)
+                v.pushSmoothVert(x1, hy1, 150f - halfW, 0f, 1f, 0f, 1f, 1f)
+                v.pushSmoothVert(x0, hy0, 150f + halfW, 0f, 1f, 0f, 0f, 0f)
+                v.pushSmoothVert(x1, hy1, 150f - halfW, 0f, 1f, 0f, 1f, 1f)
+                v.pushSmoothVert(x0, hy0, 150f - halfW, 0f, 1f, 0f, 1f, 0f)
+            }
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
+    /**
+     * Pre-batched spatial chunk of hundreds of 3-plane grass tufts in world space for 1-draw-call rendering.
+     */
+    fun batchedGrassChunk(props: List<GrassProp>, mapIndex: Int, width: Float = 1.08f, height: Float = 0.88f): GlMesh? {
+        if (props.isEmpty()) return null
+        val v = ArrayList<Float>(props.size * 18 * FLOATS_PER_VERTEX)
+        val angles = floatArrayOf(0f, (PI / 3.0).toFloat(), (2.0 * PI / 3.0).toFloat())
+        for (g in props) {
+            val gy = TerrainField.heightAt(g.x, g.z, mapIndex) - 0.03f
+            val hw = width * 0.5f * g.scale
+            val h = height * g.scale
+            for (a in angles) {
+                val totA = a + g.ry
+                val c = cos(totA)
+                val s = sin(totA)
+                val x0 = g.x - hw * c; val z0 = g.z - hw * s
+                val x1 = g.x + hw * c; val z1 = g.z + hw * s
+                v.pushSmoothVert(x0, gy, z0, 0f, 1f, 0f, 0f, 1f)
+                v.pushSmoothVert(x1, gy, z1, 0f, 1f, 0f, 1f, 1f)
+                v.pushSmoothVert(x1, gy + h, z1, 0f, 1f, 0f, 1f, 0f)
+
+                v.pushSmoothVert(x0, gy, z0, 0f, 1f, 0f, 0f, 1f)
+                v.pushSmoothVert(x1, gy + h, z1, 0f, 1f, 0f, 1f, 0f)
+                v.pushSmoothVert(x0, gy + h, z0, 0f, 1f, 0f, 0f, 0f)
+            }
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
     fun disc(radius: Float, segments: Int = 18): GlMesh {
         val v = ArrayList<Float>(segments * 3 * FLOATS_PER_VERTEX)
         val step = (2.0 * PI / segments).toFloat()

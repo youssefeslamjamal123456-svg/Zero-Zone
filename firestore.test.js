@@ -119,7 +119,7 @@ test("Owner can create and update profile with XP, ZZC, and friendCode while rej
   );
 });
 
-test("FriendCodes support get by code only, disallow listing, and protect ownership", async () => {
+test("FriendCodes support get by code only, presence/lastSeenAt updates, disallow listing, and protect ownership", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 2000);
@@ -133,12 +133,54 @@ test("FriendCodes support get by code only, disallow listing, and protect owners
       equippedChar: "c0",
       totalWins: 2,
       totalKills: 15,
+      online: true,
+      activityStatus: "lobby",
+      currentRoomCode: "",
+      lastSeenAt: now,
       updatedAt: now,
+    })
+  );
+
+  // Alice can transition presence to playing inside a room
+  await assertSucceeds(
+    aliceDb.collection("friendCodes").doc("ZZALICE1").update({
+      online: true,
+      activityStatus: "playing",
+      currentRoomCode: "ZZ4821",
+      lastSeenAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Invalid activityStatus, oversized roomCode, or future timestamp fail
+  await assertFails(
+    aliceDb.collection("friendCodes").doc("ZZALICE1").update({
+      activityStatus: "hacking",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("friendCodes").doc("ZZALICE1").update({
+      currentRoomCode: "TOO_LONG_ROOM_CODE_123456",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("friendCodes").doc("ZZALICE1").update({
+      lastSeenAt: new Date(Date.now() + 600000),
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
   await assertSucceeds(bobDb.collection("friendCodes").doc("ZZALICE1").get());
   await assertFails(bobDb.collection("friendCodes").get());
+  await assertFails(
+    bobDb.collection("friendCodes").doc("ZZALICE1").update({
+      online: false,
+      activityStatus: "offline",
+      updatedAt: now,
+    })
+  );
   await assertFails(
     bobDb.collection("friendCodes").doc("ZZALICE1").update({
       userId: BOB_UID,

@@ -86,15 +86,34 @@ data class CarEntity(
     var x: Float,
     var z: Float,
     var yaw: Float = 0f,
-    val colorHex: String
+    val colorHex: String,
+    var groundY: Float = 0f
 )
 
 data class LootItem(
     val id: Int,
     val x: Float,
     val z: Float,
-    val kind: Int, // -1=medkit, -2=ammo, -3=airdrop crate, >=0=weaponId
-    val rotY: Float
+    val kind: Int, // -12=smoke, -11=attach, -10=booster, -9=scope, -8=bag, -7=vest, -6=helmet, -5=death crate, -4=coins, -3=airdrop, -2=ammo, -1=medkit, >=0=weaponId
+    val rotY: Float,
+    val storedWeaponId: Int = 0,
+    val storedCoins: Int = 0,
+    val groundY: Float = 0f
+)
+
+data class VendingMachineEntity(
+    val id: Int,
+    val x: Float,
+    val z: Float,
+    val label: String,
+    val groundY: Float = 0f
+)
+
+data class SmokeCloudEntity(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    var timer: Float = 12f
 )
 
 data class SupplyDropEntity(
@@ -133,6 +152,9 @@ data class BulletEntity(
     var x: Float,
     var y: Float,
     var z: Float,
+    var prevX: Float = x,
+    var prevY: Float = y,
+    var prevZ: Float = z,
     val vx: Float,
     var vy: Float,
     val vz: Float,
@@ -151,7 +173,8 @@ data class GrenadeEntity(
     var vx: Float,
     var vz: Float,
     var timer: Float,
-    val colorHex: String
+    val colorHex: String,
+    val isSmoke: Boolean = false
 )
 
 data class KillFeedEntry(
@@ -184,6 +207,25 @@ data class Combatant(
     var aiming: Boolean = false,
     var ammo: Int = 150,
     var medkits: Int = 2,
+    var armor: Float = 0f,
+    var helmetLevel: Int = 0,
+    var helmetDurability: Float = 0f,
+    var vestLevel: Int = 0,
+    var vestDurability: Float = 0f,
+    var backpackLevel: Int = 0,
+    var equippedScope: Int = 0,
+    var ownedScopesMask: Int = 1,
+    var hasCompensator: Boolean = false,
+    var hasExtendedMag: Boolean = false,
+    var hasForegrip: Boolean = false,
+    var boost: Float = 0f,
+    var boosterTimer: Float = 0f,
+    var energyDrinks: Int = 1,
+    var painkillers: Int = 0,
+    var fragGrenades: Int = 2,
+    var smokeGrenades: Int = 1,
+    var selectedThrowable: Int = 0,
+    var matchCoins: Int = 60,
     var healingTimer: Float = 0f,
     var grenadeCooldown: Float = 0f,
     var walkPhase: Float = 0f,
@@ -230,6 +272,8 @@ data class MinimapSnapshot(
     val targetZoneZ: Float,
     val targetZoneR: Float,
     val cars: List<MinimapCar>,
+    val vendingMachines: List<MinimapCar> = emptyList(),
+    val deathCrates: List<MinimapCar> = emptyList(),
     val supplyDropX: Float? = null,
     val supplyDropZ: Float? = null
 )
@@ -241,6 +285,8 @@ data class HudSnapshot(
     val kills: Int = 0,
     val zoneTimerSec: Int = 20,
     val hp: Float = 100f,
+    val armor: Float = 0f,
+    val matchCoins: Int = 60,
     val magAmmo: Int = 30,
     val magSize: Int = 30,
     val ammo: Int = 150,
@@ -256,6 +302,10 @@ data class HudSnapshot(
     val parachuteOpen: Boolean = false,
     val nearCar: Boolean = false,
     val inCar: Boolean = false,
+    val nearVendingMachine: Boolean = false,
+    val nearVendingLabel: String = "",
+    val supplyDropActive: Boolean = false,
+    val supplyDropLanded: Boolean = false,
     val firstPerson: Boolean = false,
     val autoRun: Boolean = false,
     val crouching: Boolean = false,
@@ -279,7 +329,21 @@ data class HudSnapshot(
     val remotePlayerCount: Int = 0,
     val isArenaMode: Boolean = false,
     val arenaTimeLeftSec: Int = 0,
-    val crosshairBloom: Float = 0f
+    val crosshairBloom: Float = 0f,
+    val helmetLevel: Int = 0,
+    val vestLevel: Int = 0,
+    val backpackLevel: Int = 0,
+    val boost: Float = 0f,
+    val boostersCount: Int = 0,
+    val boosterProgress: Float = 0f,
+    val equippedScope: Int = 0,
+    val ownedScopesMask: Int = 1,
+    val hasCompensator: Boolean = false,
+    val hasExtendedMag: Boolean = false,
+    val hasForegrip: Boolean = false,
+    val fragCount: Int = 0,
+    val smokeCount: Int = 0,
+    val selectedThrowable: Int = 0
 )
 
 class BattleSimulation {
@@ -288,6 +352,7 @@ class BattleSimulation {
 
     @Volatile var active = false
     @Volatile var paused = false
+    @Volatile var grassGeneration = 0
     @Volatile var config: MatchConfig = MatchConfig(
         mapIndex = 0, difficulty = 1, startWeaponId = 0, perkIndex = 0,
         charSkinId = "c0", weaponSkinId = "w0", planeSkinId = "a0", grenadeSkinId = "",
@@ -300,10 +365,12 @@ class BattleSimulation {
     var grass = ArrayList<GrassProp>()
     var cars = ArrayList<CarEntity>()
     var loot = ArrayList<LootItem>()
+    var vendingMachines = ArrayList<VendingMachineEntity>()
     var bots = ArrayList<Combatant>()
     var remotePlayers = ArrayList<RemotePlayerEntity>()
     var bullets = ArrayList<BulletEntity>()
     var grenades = ArrayList<GrenadeEntity>()
+    var smokeClouds = ArrayList<SmokeCloudEntity>()
     var explosions = ArrayList<ExplosionFx>()
     var particles = ArrayList<ParticleFx>()
     var killFeed = ArrayList<KillFeedEntry>()
@@ -346,21 +413,24 @@ class BattleSimulation {
     private var hitmarkerTimer = 0f
     private var hitmarkerHeadshot = false
     private var matchTime = 0f
-    private var supplyDropSpawned = false
+    private var nextSupplyDropTime = 12f
     private var matchEnded = false
     private var matchWon = false
     private var finalRank = 1
     private var targetLocked = false
     private var currentFps = 60
 
-    fun weaponMagSize(weaponId: Int): Int = when (weaponId) {
-        in 0..5 -> 15
-        in 6..11 -> 35
-        in 12..19 -> 30
-        in 20..25 -> 6
-        in 26..33 -> 8
-        in 34..40 -> 75
-        else -> 30
+    fun weaponMagSize(weaponId: Int, extendedMag: Boolean = false): Int {
+        val base = when (weaponId) {
+            in 0..5 -> 15
+            in 6..11 -> 35
+            in 12..19 -> 30
+            in 20..25 -> 6
+            in 26..33 -> 8
+            in 34..40 -> 75
+            else -> 30
+        }
+        return if (extendedMag) (base * 1.45f).toInt().coerceAtLeast(base + 3) else base
     }
 
     fun drainSoundEvents(): List<Int> = synchronized(lock) {
@@ -449,8 +519,7 @@ class BattleSimulation {
                 val hid = h.id
                 if (hid.isBlank() || !processedHitIds.add(hid)) continue
                 if (player.dead || player.inPlane) continue
-                val dmgMul = if (config.perkIndex == 1) 0.8f else 1f
-                player.hp -= h.damage * dmgMul
+                applyPlayerDamageLocked(h.damage.toFloat())
                 damageFlash = if (h.headshot) 0.45f else 0.30f
                 enqueueSoundLocked(if (h.headshot) SfxType.HEADSHOT else SfxType.HITMARKER)
                 if (player.hp <= 0f) {
@@ -464,6 +533,37 @@ class BattleSimulation {
                 }
             }
         }
+    }
+
+    private fun applyPlayerDamageLocked(rawDamage: Float, isHeadshot: Boolean = false) {
+        var dmg = rawDamage * (if (config.perkIndex == 1) 0.8f else 1f)
+        if (isHeadshot && player.helmetDurability > 0f) {
+            val absorbPct = when (player.helmetLevel) {
+                3 -> 0.55f
+                2 -> 0.40f
+                else -> 0.30f
+            }
+            val absorbed = min(player.helmetDurability, dmg * absorbPct)
+            player.helmetDurability -= absorbed
+            if (player.helmetDurability <= 0f) player.helmetLevel = 0
+            dmg -= absorbed
+        } else if (!isHeadshot && player.vestDurability > 0f) {
+            val absorbPct = when (player.vestLevel) {
+                3 -> 0.55f
+                2 -> 0.40f
+                else -> 0.30f
+            }
+            val absorbed = min(player.vestDurability, dmg * absorbPct)
+            player.vestDurability -= absorbed
+            if (player.vestDurability <= 0f) player.vestLevel = 0
+            dmg -= absorbed
+        } else if (player.armor > 0f) {
+            val absorbed = min(player.armor, dmg * 0.40f)
+            player.armor -= absorbed
+            dmg -= absorbed
+        }
+        player.armor = max(0f, player.helmetDurability + player.vestDurability)
+        player.hp -= dmg
     }
 
     private fun enqueueSoundLocked(sfx: Int) {
@@ -491,11 +591,13 @@ class BattleSimulation {
             mountains = ArrayList(34)
             grass = ArrayList(3400)
             cars = ArrayList(12)
-            loot = ArrayList(290)
+            loot = ArrayList(360)
+            vendingMachines = ArrayList(8)
             bots = ArrayList(40)
             remotePlayers = ArrayList(16)
             bullets = ArrayList(64)
             grenades = ArrayList(8)
+            smokeClouds = ArrayList(8)
             explosions = ArrayList(8)
             particles = ArrayList(160)
             killFeed = ArrayList(6)
@@ -511,7 +613,7 @@ class BattleSimulation {
             hitmarkerTimer = 0f
             hitmarkerHeadshot = false
             matchTime = 0f
-            supplyDropSpawned = false
+            nextSupplyDropTime = if (cfg.mode == "arena") 18f else 12f
             matchEnded = false
             matchWon = false
             finalRank = 1
@@ -553,6 +655,7 @@ class BattleSimulation {
                     )
                 )
             }
+            grassGeneration++
 
             for (i in 0 until 34) {
                 val a = i / 34f * 6.28318f
@@ -645,6 +748,22 @@ class BattleSimulation {
             val startX = if (isArena) 122f else 5f
             val startZ = if (isArena) 150f else mapSize * 0.5f + r(-60f, 60f)
             val startY = if (isArena) TerrainField.heightAt(startX, startZ, mapIdx) else 120f
+            val startSpec = GameCatalog.gunVisualSpec(cfg.startWeaponId)
+            val initScopeMask = when {
+                GameCatalog.WEAPONS[cfg.startWeaponId].zoom || startSpec.scopeType == "s" -> 1 or (1 shl 3) or (1 shl 4)
+                isArena || startSpec.scopeType == "r" || startSpec.scopeType == "h" -> 1 or (1 shl 1) or (1 shl 2)
+                else -> 1 or (1 shl 1)
+            }
+            val initScope = when {
+                GameCatalog.WEAPONS[cfg.startWeaponId].zoom || startSpec.scopeType == "s" -> 4
+                isArena -> 1
+                else -> 0
+            }
+            val initVestLv = if (isArena) 2 else 0
+            val initHelmetLv = if (isArena) 2 else 0
+            val initVestHp = if (isArena) 160f else 0f
+            val initHelmHp = if (isArena) 140f else 0f
+
             player = Combatant(
                 x = startX,
                 y = startY,
@@ -658,6 +777,19 @@ class BattleSimulation {
                 inPlane = !isArena,
                 ammo = if (isArena) 320 else 150,
                 medkits = if (isArena) 3 else 2,
+                armor = initVestHp + initHelmHp,
+                helmetLevel = initHelmetLv,
+                helmetDurability = initHelmHp,
+                vestLevel = initVestLv,
+                vestDurability = initVestHp,
+                backpackLevel = if (isArena) 2 else 1,
+                equippedScope = initScope,
+                ownedScopesMask = initScopeMask,
+                energyDrinks = if (isArena) 2 else 1,
+                painkillers = if (isArena) 1 else 0,
+                fragGrenades = 2,
+                smokeGrenades = 2,
+                matchCoins = if (isArena) 100 else 60,
                 colorA = charSkin?.colorA ?: "#3b6ea5",
                 colorB = charSkin?.colorB ?: "#2a4a70",
                 name = cfg.myName.ifBlank { "أنت" }
@@ -687,6 +819,9 @@ class BattleSimulation {
                         z = bz,
                         weaponId = w,
                         magAmmo = weaponMagSize(w),
+                        helmetLevel = if (rng.nextFloat() < 0.55f) 1 + rng.nextInt(2) else 0,
+                        vestLevel = if (rng.nextFloat() < 0.6f) 1 + rng.nextInt(2) else 0,
+                        backpackLevel = if (rng.nextFloat() < 0.5f) 1 else 0,
                         freefalling = !isArena,
                         parachuteOpen = !isArena,
                         targetX = bx,
@@ -698,21 +833,59 @@ class BattleSimulation {
                 )
             }
 
-            for (i in 0 until 150) {
+            for (i in 0 until 130) {
                 addLootLocked(r(5f, mapSize - 5f), r(5f, mapSize - 5f), if (rng.nextFloat() < 0.3f) -1 else 1 + rng.nextInt(48))
             }
             for (place in GameCatalog.MAP_PLACES) {
                 for (i in 0 until 10) {
-                    addLootLocked(place.x + r(-25f, 25f), place.z + r(-25f, 25f), if (rng.nextFloat() < 0.3f) -1 else 1 + rng.nextInt(48))
+                    addLootLocked(place.x + r(-25f, 25f), place.z + r(-25f, 25f), if (rng.nextFloat() < 0.28f) -1 else 1 + rng.nextInt(48))
                 }
+                // Spawn PUBG Helmets, Vests, Backpacks, Scopes, Boosters, Attachments & Smokes at compounds
+                addLootLocked(place.x + r(-14f, 14f), place.z + r(-14f, 14f), -6, storedWeaponId = 1 + rng.nextInt(3))
+                addLootLocked(place.x + r(-14f, 14f), place.z + r(-14f, 14f), -7, storedWeaponId = 1 + rng.nextInt(3))
+                addLootLocked(place.x + r(-14f, 14f), place.z + r(-14f, 14f), -8, storedWeaponId = 1 + rng.nextInt(3))
+                addLootLocked(place.x + r(-16f, 16f), place.z + r(-16f, 16f), -9, storedWeaponId = 1 + rng.nextInt(4))
+                addLootLocked(place.x + r(-14f, 14f), place.z + r(-14f, 14f), -10, storedWeaponId = rng.nextInt(2))
+                addLootLocked(place.x + r(-15f, 15f), place.z + r(-15f, 15f), -11, storedWeaponId = rng.nextInt(3))
+                addLootLocked(place.x + r(-15f, 15f), place.z + r(-15f, 15f), -12)
+            }
+            for (i in 0 until 24) {
+                addLootLocked(r(12f, mapSize - 12f), r(12f, mapSize - 12f), -6, storedWeaponId = 1 + rng.nextInt(3))
+                addLootLocked(r(12f, mapSize - 12f), r(12f, mapSize - 12f), -7, storedWeaponId = 1 + rng.nextInt(3))
+                addLootLocked(r(12f, mapSize - 12f), r(12f, mapSize - 12f), -9, storedWeaponId = 1 + rng.nextInt(4))
+                addLootLocked(r(12f, mapSize - 12f), r(12f, mapSize - 12f), -10, storedWeaponId = rng.nextInt(2))
+                addLootLocked(r(12f, mapSize - 12f), r(12f, mapSize - 12f), -11, storedWeaponId = rng.nextInt(3))
+                addLootLocked(r(12f, mapSize - 12f), r(12f, mapSize - 12f), -12)
             }
             for (i in 0 until 55) {
                 addLootLocked(r(5f, mapSize - 5f), r(5f, mapSize - 5f), -2)
             }
+            // Ground Field Coins (عملات ميدان لشراء المعدات والذخيرة من ماكينات الشراء)
+            for (i in 0 until 42) {
+                val cx = r(10f, mapSize - 10f)
+                val cz = r(10f, mapSize - 10f)
+                if (!TerrainField.isWaterAt(cx, cz, mapIdx)) {
+                    addLootLocked(cx, cz, -4, storedCoins = 25 + rng.nextInt(30))
+                }
+            }
+            // Field Vending Machines at crossroads & compounds
+            vendingMachines.add(
+                VendingMachineEntity(1, 159f, 141f, "ماكينة التقاطع الرئيسي", TerrainField.heightAt(159f, 141f, mapIdx))
+            )
+            GameCatalog.MAP_PLACES.forEachIndexed { idx, place ->
+                val vx = (place.x + if (idx % 2 == 0) 9.5f else -9.5f).coerceIn(12f, mapSize - 12f)
+                val vz = (place.z + if (idx % 2 == 0) -9.5f else 9.5f).coerceIn(12f, mapSize - 12f)
+                if (!TerrainField.isWaterAt(vx, vz, mapIdx)) {
+                    vendingMachines.add(VendingMachineEntity(idx + 2, vx, vz, "ماكينة ${place.name}", TerrainField.heightAt(vx, vz, mapIdx)))
+                    addLootLocked(vx + 2.2f, vz + 1.5f, -4, storedCoins = 35)
+                }
+            }
 
             val carColors = arrayOf("#556648", "#35587a", "#b84433", "#c8962e", "#d6d4cc", "#2a2d30")
             for (i in 0 until 12) {
-                cars.add(CarEntity(r(10f, mapSize - 10f), r(10f, mapSize - 10f), r(0f, 6.28f), carColors[i % 6]))
+                val cx = r(10f, mapSize - 10f)
+                val cz = r(10f, mapSize - 10f)
+                cars.add(CarEntity(cx, cz, r(0f, 6.28f), carColors[i % 6], TerrainField.heightAt(cx, cz, mapIdx)))
             }
 
             zone = if (isArena) {
@@ -725,8 +898,21 @@ class BattleSimulation {
         }
     }
 
-    private fun addLootLocked(x: Float, z: Float, kind: Int) {
-        loot.add(LootItem(++lootSeqId, x.coerceIn(2f, mapSize - 2f), z.coerceIn(2f, mapSize - 2f), kind, r(0f, 6.28f)))
+    private fun addLootLocked(x: Float, z: Float, kind: Int, storedWeaponId: Int = 0, storedCoins: Int = 0) {
+        val lx = x.coerceIn(2f, mapSize - 2f)
+        val lz = z.coerceIn(2f, mapSize - 2f)
+        loot.add(
+            LootItem(
+                id = ++lootSeqId,
+                x = lx,
+                z = lz,
+                kind = kind,
+                rotY = r(0f, 6.28f),
+                storedWeaponId = storedWeaponId,
+                storedCoins = storedCoins,
+                groundY = TerrainField.heightAt(lx, lz, config.mapIndex)
+            )
+        )
     }
 
     fun jumpOrParachute() {
@@ -746,8 +932,9 @@ class BattleSimulation {
                 return
             }
             val groundY = TerrainField.heightAt(player.x, player.z, config.mapIndex)
-            if (drivingCar == null && player.y <= groundY + 0.08f) {
-                player.vy = 8.6f
+            if (drivingCar == null && player.y <= groundY + 0.14f) {
+                val nearLowBarrier = obstacles.any { o -> o.kind == 4 && hypot(o.x - player.x, o.z - player.z) < 2.6f }
+                player.vy = if (nearLowBarrier) 9.6f else 8.8f
             }
         }
     }
@@ -780,6 +967,38 @@ class BattleSimulation {
         }
     }
 
+    fun cycleScope() {
+        synchronized(lock) {
+            if (!active || paused || player.dead) return
+            val mask = player.ownedScopesMask or 1
+            for (step in 1..5) {
+                val candidate = (player.equippedScope + step) % 5
+                if ((mask and (1 shl candidate)) != 0) {
+                    player.equippedScope = candidate
+                    enqueueSoundLocked(SfxType.PICKUP)
+                    return
+                }
+            }
+        }
+    }
+
+    fun useBooster() {
+        synchronized(lock) {
+            if (!active || paused || player.dead || player.inPlane || player.freefalling) return
+            if ((player.energyDrinks <= 0 && player.painkillers <= 0) || player.boosterTimer > 0f || player.boost >= 98f) return
+            player.boosterTimer = if (player.painkillers > 0) 1.4f else 1.1f
+            player.healingTimer = 0f
+            player.aiming = false
+            aiming = false
+        }
+    }
+
+    fun toggleThrowableType() {
+        synchronized(lock) {
+            player.selectedThrowable = if (player.selectedThrowable == 0) 1 else 0
+        }
+    }
+
     fun toggleFirstPerson() {
         synchronized(lock) { firstPerson = !firstPerson }
     }
@@ -794,10 +1013,11 @@ class BattleSimulation {
     fun startReload() {
         synchronized(lock) {
             if (!active || paused || player.dead || drivingCar != null || player.inPlane || player.freefalling) return
-            val maxMag = weaponMagSize(player.weaponId)
+            val maxMag = weaponMagSize(player.weaponId, player.hasExtendedMag)
             if (player.reloadingTimer > 0f || player.magAmmo >= maxMag || player.ammo <= 0) return
-            player.reloadingTimer = 1.35f
+            player.reloadingTimer = if (player.hasExtendedMag) 0.95f else 1.35f
             player.healingTimer = 0f
+            player.boosterTimer = 0f
             enqueueSoundLocked(SfxType.RELOAD)
         }
     }
@@ -807,6 +1027,7 @@ class BattleSimulation {
             if (!active || paused || player.dead || player.inPlane || player.freefalling) return
             if (player.medkits <= 0 || player.hp >= 99.5f || player.healingTimer > 0f) return
             player.healingTimer = 1.6f
+            player.boosterTimer = 0f
             player.aiming = false
             aiming = false
         }
@@ -846,7 +1067,19 @@ class BattleSimulation {
     fun throwGrenade() {
         synchronized(lock) {
             if (!active || paused || player.dead || player.grenadeCooldown > 0f || player.inPlane || player.freefalling) return
-            player.grenadeCooldown = 7f
+            val useSmoke = player.selectedThrowable == 1
+            if (useSmoke) {
+                if (player.smokeGrenades <= 0) {
+                    if (player.fragGrenades > 0) player.selectedThrowable = 0 else return
+                }
+            } else {
+                if (player.fragGrenades <= 0) {
+                    if (player.smokeGrenades > 0) player.selectedThrowable = 1 else return
+                }
+            }
+            val throwSmokeNow = player.selectedThrowable == 1
+            if (throwSmokeNow) player.smokeGrenades-- else player.fragGrenades--
+            player.grenadeCooldown = 3.5f
             val fx = sin(player.yaw)
             val fz = cos(player.yaw)
             val gSkin = GameCatalog.findSkin(config.grenadeSkinId)
@@ -854,13 +1087,28 @@ class BattleSimulation {
                 GrenadeEntity(
                     x = player.x,
                     z = player.z,
-                    vx = fx * 17f,
-                    vz = fz * 17f,
-                    timer = 1.5f,
-                    colorHex = gSkin?.colorA ?: "#384434"
+                    vx = fx * 18.5f,
+                    vz = fz * 18.5f,
+                    timer = if (throwSmokeNow) 1.0f else 1.45f,
+                    colorHex = if (throwSmokeNow) "#c8d0d4" else (gSkin?.colorA ?: "#384434"),
+                    isSmoke = throwSmokeNow
                 )
             )
         }
+    }
+
+    private fun ammoCapacityLocked(): Int = when (player.backpackLevel) {
+        3 -> 480
+        2 -> 360
+        1 -> 260
+        else -> 180
+    }
+
+    private fun medkitCapacityLocked(): Int = when (player.backpackLevel) {
+        3 -> 9
+        2 -> 7
+        1 -> 5
+        else -> 3
     }
 
     fun pickLoot(id: Int) {
@@ -869,44 +1117,210 @@ class BattleSimulation {
             val idx = loot.indexOfFirst { it.id == id }
             if (idx < 0) return
             val item = loot[idx]
-            if (hypot(item.x - player.x, item.z - player.z) > 7f) return
-            when {
-                item.kind == -1 -> {
-                    player.medkits++
+            if (hypot(item.x - player.x, item.z - player.z) > 7.5f) return
+            when (item.kind) {
+                -1 -> {
+                    player.medkits = min(medkitCapacityLocked(), player.medkits + 1)
                     enqueueSoundLocked(SfxType.PICKUP)
                 }
-                item.kind == -2 -> {
-                    player.ammo += 45
+                -2 -> {
+                    player.ammo = min(ammoCapacityLocked(), player.ammo + 45)
                     enqueueSoundLocked(SfxType.PICKUP)
                 }
-                item.kind == -3 -> {
-                    // Airdrop loot: AWM or Groza + medkits + ammo
-                    val crateWeapon = if (rng.nextBoolean()) 29 else 16
-                    if (player.secondaryWeaponId < 0) {
+                -4 -> {
+                    player.matchCoins += max(20, item.storedCoins)
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -6 -> {
+                    val lv = item.storedWeaponId.coerceIn(1, 3)
+                    val newDur = when (lv) { 3 -> 230f; 2 -> 150f; else -> 80f }
+                    if (lv >= player.helmetLevel) {
+                        player.helmetLevel = lv
+                        player.helmetDurability = newDur
+                        player.armor = player.helmetDurability + player.vestDurability
+                    }
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -7 -> {
+                    val lv = item.storedWeaponId.coerceIn(1, 3)
+                    val newDur = when (lv) { 3 -> 250f; 2 -> 170f; else -> 100f }
+                    if (lv >= player.vestLevel) {
+                        player.vestLevel = lv
+                        player.vestDurability = newDur
+                        player.armor = player.helmetDurability + player.vestDurability
+                    }
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -8 -> {
+                    val lv = item.storedWeaponId.coerceIn(1, 3)
+                    if (lv > player.backpackLevel) player.backpackLevel = lv
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -9 -> {
+                    val sc = item.storedWeaponId.coerceIn(1, 4)
+                    player.ownedScopesMask = player.ownedScopesMask or (1 shl sc)
+                    if (sc > player.equippedScope) player.equippedScope = sc
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -10 -> {
+                    if (item.storedWeaponId == 1) player.painkillers++ else player.energyDrinks++
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -11 -> {
+                    when (item.storedWeaponId.coerceIn(0, 2)) {
+                        0 -> player.hasCompensator = true
+                        1 -> player.hasExtendedMag = true
+                        else -> player.hasForegrip = true
+                    }
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -12 -> {
+                    player.smokeGrenades++
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -5 -> {
+                    // Death Loot Crate (صندوق الميتين): weapon + coins + ammo + medkit + booster + gear
+                    player.matchCoins += max(35, item.storedCoins)
+                    player.ammo = min(ammoCapacityLocked(), player.ammo + 40)
+                    player.medkits = min(medkitCapacityLocked(), player.medkits + 1)
+                    player.energyDrinks++
+                    if (player.vestLevel < 2) {
+                        player.vestLevel = 2
+                        player.vestDurability = max(player.vestDurability, 150f)
+                        player.armor = player.helmetDurability + player.vestDurability
+                    }
+                    val wepId = item.storedWeaponId
+                    if (wepId > 0) {
+                        if (player.secondaryWeaponId < 0 && wepId != player.weaponId) {
+                            player.secondaryWeaponId = wepId
+                            player.secondaryMagAmmo = weaponMagSize(wepId, player.hasExtendedMag)
+                        } else if (player.weaponId == 0) {
+                            player.weaponId = wepId
+                            player.magAmmo = weaponMagSize(wepId, player.hasExtendedMag)
+                            player.reloadingTimer = 0f
+                        }
+                    }
+                    enqueueSoundLocked(SfxType.PICKUP)
+                }
+                -3 -> {
+                    // Sky Airdrop Crate (صندوق السما): AWM / Groza / M249 + Lv.3 Helmet & Vest + 8x Scope + Attachments + Booster + Medkits
+                    val crateWeapon = intArrayOf(14, 10, 16)[rng.nextInt(3)]
+                    if (player.secondaryWeaponId < 0 && crateWeapon != player.weaponId) {
                         player.secondaryWeaponId = crateWeapon
-                        player.secondaryMagAmmo = weaponMagSize(crateWeapon)
+                        player.secondaryMagAmmo = weaponMagSize(crateWeapon, true)
                     } else {
                         player.weaponId = crateWeapon
-                        player.magAmmo = weaponMagSize(crateWeapon)
+                        player.magAmmo = weaponMagSize(crateWeapon, true)
+                        player.reloadingTimer = 0f
                     }
-                    player.medkits += 2
-                    player.ammo += 90
+                    player.helmetLevel = 3; player.helmetDurability = 230f
+                    player.vestLevel = 3; player.vestDurability = 250f
+                    player.backpackLevel = 3
+                    player.armor = 480f
+                    player.hasCompensator = true; player.hasExtendedMag = true; player.hasForegrip = true
+                    player.ownedScopesMask = player.ownedScopesMask or (1 shl 3) or (1 shl 4)
+                    player.equippedScope = 4
+                    player.medkits = min(medkitCapacityLocked(), player.medkits + 2)
+                    player.painkillers++
+                    player.smokeGrenades++
+                    player.ammo = min(ammoCapacityLocked(), player.ammo + 120)
+                    player.matchCoins += 120
                     supplyDrop?.opened = true
+                    nextSupplyDropTime = matchTime + 55f
                     enqueueSoundLocked(SfxType.PICKUP)
                 }
                 else -> {
                     if (player.secondaryWeaponId < 0 && item.kind != player.weaponId) {
                         player.secondaryWeaponId = item.kind
-                        player.secondaryMagAmmo = weaponMagSize(item.kind)
+                        player.secondaryMagAmmo = weaponMagSize(item.kind, player.hasExtendedMag)
                     } else {
                         player.weaponId = item.kind
-                        player.magAmmo = weaponMagSize(item.kind)
+                        player.magAmmo = weaponMagSize(item.kind, player.hasExtendedMag)
                         player.reloadingTimer = 0f
                     }
                     enqueueSoundLocked(SfxType.PICKUP)
                 }
             }
             loot.removeAt(idx)
+        }
+    }
+
+    fun buyFromVendingMachine(itemCode: String): String = synchronized(lock) {
+        if (!active || paused || player.dead) return "⚠️ غير متاح الآن"
+        val nearVm = vendingMachines.any { hypot(it.x - player.x, it.z - player.z) < 8.0f }
+        if (!nearVm) return "⚠️ اقترب من ماكينة الشراء أولاً"
+        val cost = when (itemCode) {
+            "ammo" -> 25
+            "medkit" -> 35
+            "booster" -> 30
+            "armor" -> 55
+            "attach" -> 60
+            "ar" -> 80
+            "sniper" -> 120
+            "grenade" -> 30
+            else -> return "⚠️ منتج غير معروف"
+        }
+        if (player.matchCoins < cost) {
+            enqueueSoundLocked(SfxType.EMPTY_CLICK)
+            return "😅 عملات الميدان مش كفاية (مطلوب $cost 💰)"
+        }
+        player.matchCoins -= cost
+        enqueueSoundLocked(SfxType.PICKUP)
+        when (itemCode) {
+            "ammo" -> {
+                player.ammo = min(ammoCapacityLocked(), player.ammo + 90)
+                return "✅ اشتريت +90 ذخيرة!"
+            }
+            "medkit" -> {
+                player.medkits = min(medkitCapacityLocked(), player.medkits + 2)
+                return "✅ اشتريت +2 حقيبة إسعاف!"
+            }
+            "booster" -> {
+                player.energyDrinks += 2
+                player.painkillers += 1
+                return "✅ اشتريت +2 مشروب طاقة + مسكن ألم!"
+            }
+            "armor" -> {
+                player.helmetLevel = 3; player.helmetDurability = 230f
+                player.vestLevel = 3; player.vestDurability = 250f
+                player.backpackLevel = max(player.backpackLevel, 3)
+                player.armor = 480f
+                return "✅ تم تجهيز خوذة ودرع وشنطة Lv.3!"
+            }
+            "attach" -> {
+                player.hasCompensator = true; player.hasExtendedMag = true; player.hasForegrip = true
+                player.ownedScopesMask = player.ownedScopesMask or (1 shl 1) or (1 shl 2) or (1 shl 3)
+                if (player.equippedScope < 2) player.equippedScope = 3
+                return "✅ تم تركيب كامل الملحقات + سكوب 4x!"
+            }
+            "ar" -> {
+                player.weaponId = 18 // M416
+                player.magAmmo = weaponMagSize(18, player.hasExtendedMag)
+                player.ammo = min(ammoCapacityLocked(), player.ammo + 120)
+                player.reloadingTimer = 0f
+                return "✅ اشتريت M416 + 120 طلق!"
+            }
+            "sniper" -> {
+                if (player.secondaryWeaponId < 0 && player.weaponId != 14) {
+                    player.secondaryWeaponId = 14
+                    player.secondaryMagAmmo = weaponMagSize(14, player.hasExtendedMag)
+                } else {
+                    player.weaponId = 14
+                    player.magAmmo = weaponMagSize(14, player.hasExtendedMag)
+                    player.reloadingTimer = 0f
+                }
+                player.ownedScopesMask = player.ownedScopesMask or (1 shl 4)
+                player.equippedScope = 4
+                player.ammo = min(ammoCapacityLocked(), player.ammo + 40)
+                return "✅ اشتريت قناصة AWM + سكوب 8x + 40 طلق!"
+            }
+            "grenade" -> {
+                player.fragGrenades++
+                player.smokeGrenades++
+                player.grenadeCooldown = 0f
+                return "✅ اشتريت قنبلة يدوية + قنبلة دخان!"
+            }
+            else -> return "✅ تم الشراء"
         }
     }
 
@@ -923,6 +1337,10 @@ class BattleSimulation {
             matchTime += dt
             hitmarkerTimer = max(0f, hitmarkerTimer - dt)
             emptyClickCooldown = max(0f, emptyClickCooldown - dt)
+            for (i in smokeClouds.indices.reversed()) {
+                smokeClouds[i].timer -= dt
+                if (smokeClouds[i].timer <= 0f) smokeClouds.removeAt(i)
+            }
             updateSupplyDropLocked(dt)
             updateZoneLocked(dt)
             updateArenaRespawnGeneratorsLocked(dt)
@@ -968,11 +1386,11 @@ class BattleSimulation {
                 val sp = spawns[rng.nextInt(spawns.size)]
                 player.x = sp.first + r(-4f, 4f)
                 player.z = sp.second + r(-4f, 4f)
-                player.y = 0f
+                player.y = TerrainField.heightAt(player.x, player.z, config.mapIndex)
                 player.hp = 100f
                 player.dead = false
                 player.ammo = max(player.ammo, 180)
-                player.magAmmo = weaponMagSize(player.weaponId)
+                player.magAmmo = weaponMagSize(player.weaponId, player.hasExtendedMag)
                 player.medkits = max(player.medkits, 2)
             }
         }
@@ -996,20 +1414,39 @@ class BattleSimulation {
     }
 
     private fun updateSupplyDropLocked(dt: Float) {
-        if (!supplyDropSpawned && matchTime > 22f) {
-            supplyDropSpawned = true
-            val dx = (zone.targetX + r(-35f, 35f)).coerceIn(20f, mapSize - 20f)
-            val dz = (zone.targetZ + r(-35f, 35f)).coerceIn(20f, mapSize - 20f)
-            supplyDrop = SupplyDropEntity(dx, 95f, dz, landed = false, opened = false)
+        val currentDrop = supplyDrop
+        if ((currentDrop == null || currentDrop.opened) && matchTime >= nextSupplyDropTime) {
+            nextSupplyDropTime = matchTime + 65f
+            val dx = (zone.targetX + r(-32f, 32f)).coerceIn(22f, mapSize - 22f)
+            val dz = (zone.targetZ + r(-32f, 32f)).coerceIn(22f, mapSize - 22f)
+            supplyDrop = SupplyDropEntity(dx, 92f, dz, landed = false, opened = false)
         }
         val drop = supplyDrop ?: return
         if (!drop.landed) {
-            drop.y -= 11f * dt
+            drop.y -= 10f * dt
             val groundY = TerrainField.heightAt(drop.x, drop.z, config.mapIndex)
             if (drop.y <= groundY) {
                 drop.y = groundY
                 drop.landed = true
                 addLootLocked(drop.x, drop.z, -3)
+                for (k in 0 until 8) {
+                    val ang = r(0f, 6.283f)
+                    spawnParticleLocked(
+                        ParticleFx(
+                            x = drop.x + r(-0.6f, 0.6f),
+                            y = groundY + 0.25f,
+                            z = drop.z + r(-0.6f, 0.6f),
+                            vx = cos(ang) * r(1.5f, 4f),
+                            vy = r(0.6f, 2.2f),
+                            vz = sin(ang) * r(1.5f, 4f),
+                            maxAge = 0.7f,
+                            size = 0.26f,
+                            kind = 3,
+                            colorHex = "#c7bfb2",
+                            gravity = -0.3f
+                        )
+                    )
+                }
             }
         }
     }
@@ -1070,10 +1507,16 @@ class BattleSimulation {
     private fun updatePlayerLocked(dt: Float) {
         if (player.dead) return
         val sensBase = floatArrayOf(0.6f, 1f, 1.5f)[config.settings.sensitivity.coerceIn(0, 2)]
-        val adsMul = floatArrayOf(0.38f, 0.58f, 0.85f)[config.settings.adsSensitivity.coerceIn(0, 2)]
+        val scopeAdsScale = when (player.equippedScope) {
+            4 -> 0.45f
+            3 -> 0.60f
+            2 -> 0.78f
+            else -> 1f
+        }
+        val adsMul = floatArrayOf(0.38f, 0.58f, 0.85f)[config.settings.adsSensitivity.coerceIn(0, 2)] * scopeAdsScale
         val sensMul = if (aiming) sensBase * adsMul else sensBase
         player.yaw -= lookDeltaX * sensMul
-        pitch = (pitch + lookDeltaY * sensMul).coerceIn(-0.35f, 0.65f)
+        pitch = (pitch + lookDeltaY * sensMul).coerceIn(-0.40f, 0.65f)
         lookDeltaX = 0f
         lookDeltaY = 0f
 
@@ -1081,7 +1524,7 @@ class BattleSimulation {
             player.reloadingTimer -= dt
             if (player.reloadingTimer <= 0f) {
                 player.reloadingTimer = 0f
-                val maxMag = weaponMagSize(player.weaponId)
+                val maxMag = weaponMagSize(player.weaponId, player.hasExtendedMag)
                 val need = (maxMag - player.magAmmo).coerceAtLeast(0)
                 val transfer = min(need, player.ammo)
                 player.magAmmo += transfer
@@ -1095,9 +1538,33 @@ class BattleSimulation {
                 player.healingTimer = 0f
                 if (player.medkits > 0) {
                     player.medkits--
-                    player.hp = min(100f, player.hp + 65f)
+                    player.hp = min(100f, player.hp + 70f)
                     enqueueSoundLocked(SfxType.HEAL_DONE)
                 }
+            }
+        }
+
+        if (player.boosterTimer > 0f) {
+            player.boosterTimer -= dt
+            if (player.boosterTimer <= 0f) {
+                player.boosterTimer = 0f
+                if (player.painkillers > 0) {
+                    player.painkillers--
+                    player.boost = min(100f, player.boost + 60f)
+                    enqueueSoundLocked(SfxType.HEAL_DONE)
+                } else if (player.energyDrinks > 0) {
+                    player.energyDrinks--
+                    player.boost = min(100f, player.boost + 40f)
+                    enqueueSoundLocked(SfxType.HEAL_DONE)
+                }
+            }
+        }
+
+        if (player.boost > 0f) {
+            player.boost = max(0f, player.boost - 1.15f * dt)
+            val regenRate = if (player.boost >= 60f) 4.0f else 1.8f
+            if (player.hp < 100f) {
+                player.hp = min(100f, player.hp + regenRate * dt)
             }
         }
 
@@ -1107,10 +1574,10 @@ class BattleSimulation {
         if (tg != null) {
             val diff = wrapAngle(atan2(tg.x - player.x, tg.z - player.z) - player.yaw)
             if (aimAssistLevel > 0) {
-                val speed = floatArrayOf(0f, 2.5f, 6f)[aimAssistLevel]
+                val speed = floatArrayOf(0f, 3.0f, 6.5f)[aimAssistLevel]
                 player.yaw += diff * min(1f, dt * speed)
             }
-            if (config.settings.autoFire && abs(diff) < 0.07f && !player.inPlane && !player.freefalling && drivingCar == null) {
+            if (config.settings.autoFire && abs(diff) < 0.08f && !player.inPlane && !player.freefalling && drivingCar == null) {
                 fireWeaponLocked(player, isPlayer = true, botIndex = -1)
             }
         }
@@ -1123,15 +1590,20 @@ class BattleSimulation {
         if (mag > 1f) {
             ix /= mag; iy /= mag
         }
+        val boostSpeedMul = when {
+            player.boost >= 60f -> 1.11f
+            player.boost >= 20f -> 1.05f
+            else -> 1.0f
+        }
         val baseSpeed = when {
             player.inPlane -> 0f
-            player.freefalling -> if (player.parachuteOpen) 14f else 22f
-            drivingCar != null -> 22f
-            proneToggled -> 2.1f
-            player.crouching -> 3.6f
-            aiming -> 4.3f
-            else -> 7.2f
-        } * (if (config.perkIndex == 0) 1.12f else 1f)
+            player.freefalling -> if (player.parachuteOpen) 15f else 24f
+            drivingCar != null -> 23f
+            proneToggled -> 2.3f
+            player.crouching -> 4.0f
+            aiming -> 4.8f
+            else -> 7.8f
+        } * (if (config.perkIndex == 0) 1.12f else 1f) * boostSpeedMul
 
         moveEntityLocked(
             player,
@@ -1186,8 +1658,9 @@ class BattleSimulation {
             car.x = player.x
             car.z = player.z
             car.yaw = player.yaw
+            car.groundY = player.y
             for (b in bots) {
-                if (!b.dead && hypot(b.x - player.x, b.z - player.z) < 2.2f) {
+                if (!b.dead && hypot(b.x - player.x, b.z - player.z) < 2.3f) {
                     b.hp -= 150f * dt
                     if (b.hp <= 0f) killCombatantLocked(b, byPlayer = true, killerName = player.name, weaponName = "🚗")
                 }
@@ -1199,9 +1672,26 @@ class BattleSimulation {
         }
     }
 
+    private fun isLineObscuredBySmokeLocked(ax: Float, az: Float, bx: Float, bz: Float): Boolean {
+        if (smokeClouds.isEmpty()) return false
+        val dx = bx - ax
+        val dz = bz - az
+        val lenSq = dx * dx + dz * dz
+        for (sc in smokeClouds) {
+            if (hypot(ax - sc.x, az - sc.z) < 7.4f || hypot(bx - sc.x, bz - sc.z) < 7.4f) return true
+            if (lenSq > 0.01f) {
+                val t = (((sc.x - ax) * dx + (sc.z - az) * dz) / lenSq).coerceIn(0f, 1f)
+                val cx = ax + dx * t
+                val cz = az + dz * t
+                if (hypot(cx - sc.x, cz - sc.z) < 6.8f) return true
+            }
+        }
+        return false
+    }
+
     private fun updateBotsLocked(dt: Float) {
         val df = config.difficulty.coerceIn(0, 2)
-        val botMoveSpeed = floatArrayOf(4f, 5.5f, 7f)[df]
+        val botMoveSpeed = floatArrayOf(4.2f, 5.7f, 7.2f)[df]
         val botAimErr = floatArrayOf(0.2f, 0.08f, 0.03f)[df]
 
         for (i in bots.indices) {
@@ -1221,7 +1711,7 @@ class BattleSimulation {
 
             var nearestTarget: Combatant? = null
             var bestDist = 60f
-            if (!player.dead && !player.inPlane && !player.freefalling) {
+            if (!player.dead && !player.inPlane && !player.freefalling && !isLineObscuredBySmokeLocked(b.x, b.z, player.x, player.z)) {
                 val d = hypot(player.x - b.x, player.z - b.z)
                 val detectRange = if (player.prone) 32f else if (player.crouching) 46f else bestDist
                 if (d < detectRange) {
@@ -1232,7 +1722,7 @@ class BattleSimulation {
             for (j in bots.indices) {
                 if (i == j) continue
                 val other = bots[j]
-                if (!other.dead && !other.freefalling) {
+                if (!other.dead && !other.freefalling && !isLineObscuredBySmokeLocked(b.x, b.z, other.x, other.z)) {
                     val d = hypot(other.x - b.x, other.z - b.z)
                     if (d < bestDist) {
                         bestDist = d
@@ -1292,6 +1782,32 @@ class BattleSimulation {
             g.timer -= dt
             if (g.timer <= 0f) {
                 val exGround = TerrainField.heightAt(g.x, g.z, config.mapIndex)
+                if (g.isSmoke) {
+                    smokeClouds.add(SmokeCloudEntity(g.x, exGround, g.z, timer = 14f))
+                    enqueueSoundLocked(SfxType.RELOAD)
+                    for (p in 0 until 20) {
+                        val ang = r(0f, 6.283f)
+                        val spd = r(1.2f, 5.5f)
+                        spawnParticleLocked(
+                            ParticleFx(
+                                x = g.x + r(-1.4f, 1.4f),
+                                y = exGround + 0.5f + r(0f, 1.5f),
+                                z = g.z + r(-1.4f, 1.4f),
+                                vx = cos(ang) * spd,
+                                vy = r(0.8f, 2.8f),
+                                vz = sin(ang) * spd,
+                                maxAge = r(1.2f, 2.3f),
+                                size = r(0.55f, 1.25f),
+                                kind = 3,
+                                colorHex = "#dfe5e8",
+                                gravity = -0.6f
+                            )
+                        )
+                    }
+                    grenades.removeAt(i)
+                    continue
+                }
+
                 explosions.add(ExplosionFx(g.x, exGround + 0.5f, g.z))
                 enqueueSoundLocked(SfxType.EXPLOSION)
                 val distToPlayer = hypot(player.x - g.x, player.z - g.z)
@@ -1306,7 +1822,7 @@ class BattleSimulation {
                     spawnParticleLocked(
                         ParticleFx(
                             x = g.x + r(-0.4f, 0.4f),
-                            y = 0.5f + r(0f, 0.8f),
+                            y = exGround + 0.5f + r(0f, 0.8f),
                             z = g.z + r(-0.4f, 0.4f),
                             vx = cos(ang) * spd,
                             vy = r(4f, 11f),
@@ -1321,7 +1837,7 @@ class BattleSimulation {
                     )
                 }
                 if (!player.dead && distToPlayer < 7.5f) {
-                    player.hp -= 70f * (1f - distToPlayer / 9.5f)
+                    applyPlayerDamageLocked(70f * (1f - distToPlayer / 9.5f), isHeadshot = false)
                     damageFlash = 0.45f
                     if (player.hp <= 0f) killCombatantLocked(player, byPlayer = false, killerName = "أنت", weaponName = "💣")
                 }
@@ -1425,11 +1941,34 @@ class BattleSimulation {
         }
     }
 
+    private fun segmentHitsCylinder(
+        ax: Float, ay: Float, az: Float,
+        bx: Float, by: Float, bz: Float,
+        cx: Float, cyBottom: Float, cyTop: Float, cz: Float,
+        radius: Float
+    ): Float? {
+        val dx = bx - ax
+        val dz = bz - az
+        val xzLenSq = dx * dx + dz * dz
+        val t = if (xzLenSq > 1e-6f) {
+            (((cx - ax) * dx + (cz - az) * dz) / xzLenSq).coerceIn(0f, 1f)
+        } else 0f
+        val hx = ax + dx * t
+        val hz = az + dz * t
+        val hy = ay + (by - ay) * t
+        if (hypot(hx - cx, hz - cz) <= radius && hy >= cyBottom && hy <= cyTop) {
+            return hy
+        }
+        return null
+    }
+
     private fun updateBulletsLocked(dt: Float) {
         for (i in bullets.indices.reversed()) {
             val b = bullets[i]
+            val p0x = b.x; val p0y = b.y; val p0z = b.z
+            b.prevX = p0x; b.prevY = p0y; b.prevZ = p0z
             b.x += b.vx * dt
-            b.vy -= 3.6f * dt
+            b.vy -= 3.2f * dt
             b.y += b.vy * dt
             b.z += b.vz * dt
             b.life -= dt
@@ -1444,10 +1983,144 @@ class BattleSimulation {
             if (!dead) {
                 for (o in obstacles) {
                     if (o.kind == 6) continue // bullets pass through leafy shrubs!
-                    if (hypot(b.x - o.x, b.z - o.z) < o.r && b.y >= o.y && b.y <= o.y + o.h) {
+                    if (segmentHitsCylinder(p0x, p0y, p0z, b.x, b.y, b.z, o.x, o.y, o.y + o.h, o.z, o.r) != null) {
                         dead = true
                         hitObstacle = true
                         break
+                    }
+                }
+            }
+            if (!dead) {
+                val pGround = TerrainField.heightAt(player.x, player.z, config.mapIndex)
+                if (!b.ownerIsPlayer && !player.dead && !player.inPlane && player.y < pGround + 3.5f) {
+                    val hitY = segmentHitsCylinder(
+                        p0x, p0y, p0z, b.x, b.y, b.z,
+                        player.x, player.y - 0.12f, player.y + player.stanceHeight + 0.18f, player.z,
+                        0.58f
+                    )
+                    if (hitY != null) {
+                        val isHead = hitY >= player.y + player.stanceHeight - 0.34f
+                        applyPlayerDamageLocked(b.damage, isHeadshot = isHead)
+                        player.hitFlinch = 0.22f
+                        damageFlash = 0.34f
+                        cameraShake = max(cameraShake, 0.22f)
+                        enqueueSoundLocked(SfxType.FLESH_HIT)
+                        for (k in 0 until 4) {
+                            spawnParticleLocked(
+                                ParticleFx(
+                                    x = b.x, y = hitY, z = b.z,
+                                    vx = r(-2.2f, 2.2f), vy = r(0.5f, 2.8f), vz = r(-2.2f, 2.2f),
+                                    maxAge = 0.30f, size = 0.11f, kind = 1, colorHex = "#991111", gravity = 8f
+                                )
+                            )
+                        }
+                        dead = true
+                        if (player.hp <= 0f) {
+                            val killer = bots.getOrNull(b.ownerBotIndex)
+                            val kName = killer?.name ?: "عدو"
+                            val wName = killer?.let { GameCatalog.WEAPONS[it.weaponId].name } ?: "سلاح"
+                            killCombatantLocked(player, byPlayer = false, killerName = kName, weaponName = wName, headshot = isHead)
+                        }
+                    }
+                }
+            }
+            if (!dead) {
+                for (j in bots.indices) {
+                    if (!b.ownerIsPlayer && b.ownerBotIndex == j) continue
+                    val targetBot = bots[j]
+                    val bGround = TerrainField.heightAt(targetBot.x, targetBot.z, config.mapIndex)
+                    if (!targetBot.dead && targetBot.y < bGround + 3.5f) {
+                        val hitRadius = if (b.ownerIsPlayer) 0.72f else 0.62f
+                        val hitY = segmentHitsCylinder(
+                            p0x, p0y, p0z, b.x, b.y, b.z,
+                            targetBot.x, targetBot.y - 0.18f, targetBot.y + targetBot.stanceHeight + 0.22f, targetBot.z,
+                            hitRadius
+                        )
+                        if (hitY != null) {
+                            val geomHead = hitY >= targetBot.y + targetBot.stanceHeight - 0.38f
+                            val isHead = b.ownerIsPlayer && (geomHead || (b.headshotBias && rng.nextFloat() < 0.28f))
+                            val dmg = b.damage * (if (isHead) 1.75f else 1f)
+                            targetBot.hp -= dmg
+                            targetBot.hitFlinch = if (isHead) 0.40f else 0.24f
+                            dead = true
+                            hitObstacle = false
+                            if (hypot(targetBot.x - player.x, targetBot.z - player.z) < 85f) {
+                                for (k in 0 until if (isHead) 7 else 4) {
+                                    spawnParticleLocked(
+                                        ParticleFx(
+                                            x = b.x,
+                                            y = hitY,
+                                            z = b.z,
+                                            vx = r(-2.6f, 2.6f),
+                                            vy = r(0.8f, 3.4f),
+                                            vz = r(-2.6f, 2.6f),
+                                            maxAge = 0.34f,
+                                            size = if (isHead) 0.13f else 0.10f,
+                                            kind = 1,
+                                            colorHex = if (isHead) "#cc1414" else "#8f1212",
+                                            gravity = 9f
+                                        )
+                                    )
+                                }
+                            }
+                            if (b.ownerIsPlayer) {
+                                hitmarkerTimer = 0.24f
+                                hitmarkerHeadshot = isHead
+                                enqueueSoundLocked(if (isHead) SfxType.HEADSHOT else SfxType.HITMARKER)
+                                enqueueSoundLocked(SfxType.FLESH_HIT)
+                            }
+                            if (targetBot.hp <= 0f) {
+                                val killer = if (b.ownerIsPlayer) player else bots.getOrNull(b.ownerBotIndex)
+                                val kName = killer?.name ?: "عدو"
+                                val wName = killer?.let { GameCatalog.WEAPONS[it.weaponId].name } ?: "سلاح"
+                                killCombatantLocked(targetBot, byPlayer = b.ownerIsPlayer, killerName = kName, weaponName = wName, headshot = isHead)
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+            if (!dead && b.ownerIsPlayer) {
+                for (rp in remotePlayers) {
+                    val rpGround = TerrainField.heightAt(rp.x, rp.z, config.mapIndex)
+                    if (rp.alive && rp.y < rpGround + 3.5f) {
+                        val rpH = if (rp.prone) 0.48f else if (rp.crouching) 1.25f else 1.78f
+                        val hitY = segmentHitsCylinder(
+                            p0x, p0y, p0z, b.x, b.y, b.z,
+                            rp.x, rp.y - 0.18f, rp.y + rpH + 0.20f, rp.z,
+                            0.74f
+                        )
+                        if (hitY != null) {
+                            val geomHead = hitY >= rp.y + rpH - 0.36f
+                            val isHead = geomHead || (b.headshotBias && rng.nextFloat() < 0.28f)
+                            val dmg = (b.damage * (if (isHead) 1.75f else 1f)).toInt().coerceIn(1, 160)
+                            dead = true
+                            hitObstacle = false
+                            for (k in 0 until 5) {
+                                spawnParticleLocked(
+                                    ParticleFx(
+                                        x = b.x, y = hitY, z = b.z,
+                                        vx = r(-2.6f, 2.6f), vy = r(0.8f, 3.2f), vz = r(-2.6f, 2.6f),
+                                        maxAge = 0.34f, size = 0.12f, kind = 1, colorHex = "#cc1414", gravity = 9f
+                                    )
+                                )
+                            }
+                            hitmarkerTimer = 0.24f
+                            hitmarkerHeadshot = isHead
+                            enqueueSoundLocked(if (isHead) SfxType.HEADSHOT else SfxType.HITMARKER)
+                            enqueueSoundLocked(SfxType.FLESH_HIT)
+                            val wName = GameCatalog.WEAPONS[player.weaponId].name
+                            if (outgoingHits.size < 16) {
+                                outgoingHits.addLast(PendingPvpHit(rp.uid, dmg, isHead, wName))
+                            }
+                            if (rp.hp - dmg <= 0f) {
+                                kills++
+                                addLootLocked(rp.x, rp.z, -5, storedWeaponId = rp.weaponId, storedCoins = 55)
+                                killFeed.add(0, KillFeedEntry("${player.name} [$wName] ➔ ${rp.displayName}", isPlayer = true))
+                                if (killFeed.size > 4) killFeed.removeAt(killFeed.lastIndex)
+                            }
+                            break
+                        }
                     }
                 }
             }
@@ -1473,111 +2146,6 @@ class BattleSimulation {
                             gravity = if (isSpark) 12f else -0.6f
                         )
                     )
-                }
-            }
-            if (!dead) {
-                val pGround = TerrainField.heightAt(player.x, player.z, config.mapIndex)
-                if (!b.ownerIsPlayer && !player.dead && !player.inPlane && player.y < pGround + 3f && hypot(b.x - player.x, b.z - player.z) < 0.6f) {
-                    val dmgMul = if (config.perkIndex == 1) 0.8f else 1f
-                    player.hp -= b.damage * dmgMul
-                    player.hitFlinch = 0.22f
-                    damageFlash = 0.34f
-                    cameraShake = max(cameraShake, 0.22f)
-                    enqueueSoundLocked(SfxType.FLESH_HIT)
-                    for (k in 0 until 4) {
-                        spawnParticleLocked(
-                            ParticleFx(
-                                x = b.x, y = b.y, z = b.z,
-                                vx = r(-2.2f, 2.2f), vy = r(0.5f, 2.8f), vz = r(-2.2f, 2.2f),
-                                maxAge = 0.30f, size = 0.11f, kind = 1, colorHex = "#991111", gravity = 8f
-                            )
-                        )
-                    }
-                    dead = true
-                    if (player.hp <= 0f) {
-                        val killer = bots.getOrNull(b.ownerBotIndex)
-                        val kName = killer?.name ?: "عدو"
-                        val wName = killer?.let { GameCatalog.WEAPONS[it.weaponId].name } ?: "سلاح"
-                        killCombatantLocked(player, byPlayer = false, killerName = kName, weaponName = wName)
-                    }
-                }
-            }
-            if (!dead) {
-                for (j in bots.indices) {
-                    if (!b.ownerIsPlayer && b.ownerBotIndex == j) continue
-                    val targetBot = bots[j]
-                    val bGround = TerrainField.heightAt(targetBot.x, targetBot.z, config.mapIndex)
-                    if (!targetBot.dead && targetBot.y < bGround + 3f && hypot(b.x - targetBot.x, b.z - targetBot.z) < 0.65f) {
-                        val isHead = b.ownerIsPlayer && (rng.nextFloat() < if (b.headshotBias) 0.42f else 0.22f)
-                        val dmg = b.damage * (if (isHead) 1.65f else 1f)
-                        targetBot.hp -= dmg
-                        targetBot.hitFlinch = if (isHead) 0.40f else 0.24f
-                        dead = true
-                        if (hypot(targetBot.x - player.x, targetBot.z - player.z) < 85f) {
-                            for (k in 0 until if (isHead) 7 else 4) {
-                                spawnParticleLocked(
-                                    ParticleFx(
-                                        x = b.x,
-                                        y = (if (isHead) 1.62f else 1.18f) + targetBot.y,
-                                        z = b.z,
-                                        vx = r(-2.6f, 2.6f),
-                                        vy = r(0.8f, 3.4f),
-                                        vz = r(-2.6f, 2.6f),
-                                        maxAge = 0.34f,
-                                        size = if (isHead) 0.13f else 0.10f,
-                                        kind = 1,
-                                        colorHex = if (isHead) "#cc1414" else "#8f1212",
-                                        gravity = 9f
-                                    )
-                                )
-                            }
-                        }
-                        if (b.ownerIsPlayer) {
-                            hitmarkerTimer = 0.24f
-                            hitmarkerHeadshot = isHead
-                            enqueueSoundLocked(if (isHead) SfxType.HEADSHOT else SfxType.HITMARKER)
-                            enqueueSoundLocked(SfxType.FLESH_HIT)
-                        }
-                        if (targetBot.hp <= 0f) {
-                            val killer = if (b.ownerIsPlayer) player else bots.getOrNull(b.ownerBotIndex)
-                            val kName = killer?.name ?: "عدو"
-                            val wName = killer?.let { GameCatalog.WEAPONS[it.weaponId].name } ?: "سلاح"
-                            killCombatantLocked(targetBot, byPlayer = b.ownerIsPlayer, killerName = kName, weaponName = wName, headshot = isHead)
-                        }
-                        break
-                    }
-                }
-            }
-            if (!dead && b.ownerIsPlayer) {
-                for (rp in remotePlayers) {
-                    if (rp.alive && rp.y < 3f && hypot(b.x - rp.x, b.z - rp.z) < 0.7f) {
-                        val isHead = rng.nextFloat() < if (b.headshotBias) 0.42f else 0.22f
-                        val dmg = (b.damage * (if (isHead) 1.65f else 1f)).toInt().coerceIn(1, 150)
-                        dead = true
-                        for (k in 0 until 5) {
-                            spawnParticleLocked(
-                                ParticleFx(
-                                    x = b.x, y = b.y, z = b.z,
-                                    vx = r(-2.6f, 2.6f), vy = r(0.8f, 3.2f), vz = r(-2.6f, 2.6f),
-                                    maxAge = 0.34f, size = 0.12f, kind = 1, colorHex = "#cc1414", gravity = 9f
-                                )
-                            )
-                        }
-                        hitmarkerTimer = 0.24f
-                        hitmarkerHeadshot = isHead
-                        enqueueSoundLocked(if (isHead) SfxType.HEADSHOT else SfxType.HITMARKER)
-                        enqueueSoundLocked(SfxType.FLESH_HIT)
-                        val wName = GameCatalog.WEAPONS[player.weaponId].name
-                        if (outgoingHits.size < 16) {
-                            outgoingHits.addLast(PendingPvpHit(rp.uid, dmg, isHead, wName))
-                        }
-                        if (rp.hp - dmg <= 0f) {
-                            kills++
-                            killFeed.add(0, KillFeedEntry("${player.name} [$wName] ➔ ${rp.displayName}", isPlayer = true))
-                            if (killFeed.size > 4) killFeed.removeAt(killFeed.lastIndex)
-                        }
-                        break
-                    }
                 }
             }
             if (dead) bullets.removeAt(i)
@@ -1617,16 +2185,17 @@ class BattleSimulation {
         val w = GameCatalog.WEAPONS[player.weaponId]
         val targetFov = when {
             drivingCar != null -> 74f
-            aiming -> when (spec.scopeType) {
-                "s" -> 20f
-                "h" -> 38f
-                "r" -> 44f
-                else -> 50f
+            aiming -> when (player.equippedScope) {
+                4 -> 11f
+                3 -> 20f
+                2 -> 32f
+                1 -> 44f
+                else -> if (spec.scopeType == "s") 22f else 50f
             }
-            w.zoom -> if (firstPerson) 28f else 36f
+            w.zoom -> if (firstPerson) 24f else 36f
             else -> 70f
         }
-        camFov += (targetFov - camFov) * min(1f, dt * 8f)
+        camFov += (targetFov - camFov) * min(1f, dt * 10f)
 
         val effectivePitch = (pitch - recoilPitch).coerceIn(-0.42f, 0.72f)
         val effYaw = player.yaw + recoilYaw
@@ -1636,32 +2205,32 @@ class BattleSimulation {
         val rz = sin(effYaw)
         val dist = when {
             drivingCar != null -> 9f
-            aiming -> 2.3f
+            aiming -> 2.15f
             w.zoom -> 3.4f
-            else -> 5.5f
+            else -> 5.4f
         }
         val py = player.y
         val eyeY = py + player.stanceHeight - player.landingDip * 0.85f
         val lean = leanInput.coerceIn(-1f, 1f) * 1.1f
-        val isF1 = (firstPerson || (aiming && spec.scopeType == "s")) && drivingCar == null
-        val shakeX = if (cameraShake > 0.005f) sin(matchTime * 65f) * cameraShake * 0.14f else 0f
-        val shakeY = if (cameraShake > 0.005f) cos(matchTime * 53f) * cameraShake * 0.11f else 0f
+        val isF1 = (firstPerson || (aiming && (player.equippedScope >= 2 || spec.scopeType == "s"))) && drivingCar == null
+        val shakeX = if (cameraShake > 0.005f) sin(matchTime * 65f) * cameraShake * 0.12f else 0f
+        val shakeY = if (cameraShake > 0.005f) cos(matchTime * 53f) * cameraShake * 0.10f else 0f
         val strideBob = if (!player.freefalling && !player.inPlane && drivingCar == null && player.moveSpeed > 2f) {
-            sin(player.walkPhase * 2f) * (if (aiming) 0.01f else 0.032f)
+            sin(player.walkPhase * 2f) * (if (aiming) 0.008f else 0.028f)
         } else 0f
 
+        val shoulderOffset = if (isF1) 0f else if (aiming) 0.48f else 0.85f
         if (isF1) {
             camX = player.x + fx * 0.28f + rx * lean + shakeX
             camY = eyeY + shakeY + strideBob
             camZ = player.z + fz * 0.28f + rz * lean
         } else {
-            val shoulderOffset = if (aiming) 0.52f else 0.88f
             val camHeight = py + when {
                 drivingCar != null -> 3.4f
-                else -> player.stanceHeight + 0.72f
+                else -> player.stanceHeight + 0.68f
             } - player.landingDip * 0.65f
             camX = player.x - fx * dist + rx * (shoulderOffset + lean) + shakeX
-            camY = camHeight + effectivePitch * 3f + shakeY + strideBob * 0.5f
+            camY = camHeight + effectivePitch * 3.0f + shakeY + strideBob * 0.5f
             camZ = player.z - fz * dist + rz * (shoulderOffset + lean)
         }
         // Keep camera safely above hills behind the player!
@@ -1669,9 +2238,10 @@ class BattleSimulation {
         if (!player.freefalling && !player.inPlane && camY < camGround + 0.45f) {
             camY = camGround + 0.45f
         }
-        lookAtX = player.x + fx * 20f + rx * lean + shakeX * 0.5f
-        lookAtY = (if (isF1) eyeY else 1.5f + py) - effectivePitch * 6.5f + shakeY * 0.5f
-        lookAtZ = player.z + fz * 20f + rz * lean
+        val lookOffsetRight = if (isF1) lean else shoulderOffset * 0.28f + lean
+        lookAtX = player.x + fx * 26f + rx * lookOffsetRight + shakeX * 0.5f
+        lookAtY = (if (isF1) eyeY else py + player.stanceHeight * 0.88f) - effectivePitch * 8.5f + shakeY * 0.5f
+        lookAtZ = player.z + fz * 26f + rz * lookOffsetRight
         camRoll = -lean * 0.12f + shakeX * 0.08f
     }
 
@@ -1719,6 +2289,57 @@ class BattleSimulation {
         }
     }
 
+    private fun computePlayerAimTargetLocked(maxRange: Float): Triple<Float, Float, Float> {
+        val dx = lookAtX - camX
+        val dy = lookAtY - camY
+        val dz = lookAtZ - camZ
+        val len = hypot(hypot(dx, dy), dz).coerceAtLeast(1e-4f)
+        val rnx = dx / len
+        val rny = dy / len
+        val rnz = dz / len
+
+        var bestT = maxRange
+        var hitX = camX + rnx * maxRange
+        var hitY = camY + rny * maxRange
+        var hitZ = camZ + rnz * maxRange
+
+        // 1. Check enemies directly under the screen crosshair ray (true parallax-free aiming)
+        for (b in bots) {
+            if (b.dead) continue
+            val tx = b.x - camX
+            val tz = b.z - camZ
+            val proj = tx * rnx + (b.y + b.stanceHeight * 0.65f - camY) * rny + tz * rnz
+            if (proj <= 1.2f || proj >= bestT) continue
+            val px = camX + rnx * proj
+            val py = camY + rny * proj
+            val pz = camZ + rnz * proj
+            if (hypot(px - b.x, pz - b.z) <= 0.72f && py >= b.y - 0.15f && py <= b.y + b.stanceHeight + 0.25f) {
+                bestT = proj
+                hitX = b.x
+                hitY = py.coerceIn(b.y + 0.15f, b.y + b.stanceHeight - 0.08f)
+                hitZ = b.z
+            }
+        }
+        for (rp in remotePlayers) {
+            if (!rp.alive) continue
+            val rpH = if (rp.prone) 0.45f else if (rp.crouching) 1.25f else 1.75f
+            val tx = rp.x - camX
+            val tz = rp.z - camZ
+            val proj = tx * rnx + (rp.y + rpH * 0.65f - camY) * rny + tz * rnz
+            if (proj <= 1.2f || proj >= bestT) continue
+            val px = camX + rnx * proj
+            val py = camY + rny * proj
+            val pz = camZ + rnz * proj
+            if (hypot(px - rp.x, pz - rp.z) <= 0.75f && py >= rp.y - 0.15f && py <= rp.y + rpH + 0.25f) {
+                bestT = proj
+                hitX = rp.x
+                hitY = py.coerceIn(rp.y + 0.15f, rp.y + rpH - 0.08f)
+                hitZ = rp.z
+            }
+        }
+        return Triple(hitX, hitY, hitZ)
+    }
+
     private fun fireWeaponLocked(e: Combatant, isPlayer: Boolean, botIndex: Int) {
         if (e.cooldown > 0f || e.reloadingTimer > 0f) return
         val w = GameCatalog.WEAPONS[e.weaponId]
@@ -1726,7 +2347,7 @@ class BattleSimulation {
         if (isPlayer) {
             if (e.magAmmo <= 0) {
                 if (e.ammo > 0) {
-                    e.reloadingTimer = 1.35f
+                    e.reloadingTimer = if (e.hasExtendedMag) 0.95f else 1.35f
                     enqueueSoundLocked(SfxType.RELOAD)
                 } else if (emptyClickCooldown <= 0f) {
                     emptyClickCooldown = 0.35f
@@ -1736,6 +2357,7 @@ class BattleSimulation {
             }
             e.magAmmo--
             e.healingTimer = 0f
+            e.boosterTimer = 0f
             enqueueSoundLocked(sfxForWeapon(e.weaponId))
         } else {
             val dToPlayer = hypot(e.x - player.x, e.z - player.z)
@@ -1752,46 +2374,77 @@ class BattleSimulation {
         e.muzzleFlashTimer = 0.085f
 
         val bulletSpeed = when (e.weaponId) {
-            in 26..33 -> 220f
-            in 12..19, in 34..48 -> 180f
-            else -> 150f
+            in 26..33, 14 -> 240f
+            in 12..19, in 34..48 -> 195f
+            else -> 165f
         }
         val upFactor = if (isPlayer) {
             GameCatalog.upgradeDamageMultiplier(config.weaponSkinId, config.upgrades)
         } else 1f
         val dmg = w.damage * (if (!isPlayer) botDmgMul else 1f) * upFactor
 
-        // Realistic stance & ADS recoil/spread scaling
+        // Realistic stance, ADS, Scope & Attachment recoil/spread scaling
         val stanceScale = when {
-            e.prone -> 0.52f
-            e.crouching -> 0.72f
+            e.prone -> 0.50f
+            e.crouching -> 0.70f
             else -> 1f
         }
-        val adsScale = if (isPlayer && aiming) 0.42f else 1f
-        val spreadScale = stanceScale * adsScale + (if (isPlayer) crosshairBloom * 0.45f else 0f)
+        val adsScale = if (isPlayer && aiming) {
+            when (e.equippedScope) {
+                4 -> 0.22f
+                3 -> 0.28f
+                2 -> 0.34f
+                1 -> 0.38f
+                else -> 0.44f
+            }
+        } else 1f
+        val gripScale = if (isPlayer && e.hasForegrip) 0.68f else 1f
+        val compScale = if (isPlayer && e.hasCompensator) 0.62f else 1f
+        val spreadScale = (stanceScale * adsScale * gripScale) + (if (isPlayer) crosshairBloom * 0.32f * gripScale else 0f)
 
-        val shootYaw = if (isPlayer) e.yaw + recoilYaw else e.yaw
-        val verticalPitch = if (isPlayer) -(pitch - recoilPitch) * 0.28f else 0f
-        val muzzleHeight = (if (e.prone) 0.40f else if (e.crouching) 1.05f else 1.42f) + e.y
+        val muzzleX = e.x + sin(e.yaw) * 0.75f
+        val muzzleY = (if (e.prone) 0.40f else if (e.crouching) 1.05f else 1.42f) + e.y
+        val muzzleZ = e.z + cos(e.yaw) * 0.75f
+
+        val (baseDirX, baseDirY, baseDirZ, baseYaw) = if (isPlayer) {
+            val (aimX, aimY, aimZ) = computePlayerAimTargetLocked(w.range)
+            val vx = aimX - muzzleX
+            val vy = aimY - muzzleY
+            val vz = aimZ - muzzleZ
+            val vLen = hypot(hypot(vx, vy), vz).coerceAtLeast(1e-4f)
+            floatArrayOf(vx / vLen, vy / vLen, vz / vLen, atan2(vx, vz))
+        } else {
+            val fx = sin(e.yaw)
+            val fz = cos(e.yaw)
+            floatArrayOf(fx, 0f, fz, e.yaw)
+        }
 
         for (i in 0 until w.pellets) {
-            val a = shootYaw + r(-w.spread * spreadScale, w.spread * spreadScale)
-            val vy = bulletSpeed * verticalPitch + r(-1.5f, 1.5f) * spreadScale
+            val yawJitter = r(-w.spread * spreadScale, w.spread * spreadScale)
+            val pitchJitter = r(-w.spread * spreadScale * 0.7f, w.spread * spreadScale * 0.7f)
+            val finalYaw = baseYaw + yawJitter
+            val horizMag = hypot(baseDirX, baseDirZ).coerceAtLeast(1e-4f)
+            val vx = sin(finalYaw) * horizMag * bulletSpeed
+            val vz = cos(finalYaw) * horizMag * bulletSpeed
+            val vy = (baseDirY + pitchJitter) * bulletSpeed
             bullets.add(
                 BulletEntity(
-                    x = e.x + sin(e.yaw) * 0.85f,
-                    y = muzzleHeight,
-                    z = e.z + cos(e.yaw) * 0.85f,
-                    vx = sin(a) * bulletSpeed,
+                    x = muzzleX,
+                    y = muzzleY,
+                    z = muzzleZ,
+                    prevX = muzzleX,
+                    prevY = muzzleY,
+                    prevZ = muzzleZ,
+                    vx = vx,
                     vy = vy,
-                    vz = cos(a) * bulletSpeed,
-                    yaw = a,
+                    vz = vz,
+                    yaw = finalYaw,
                     speed = bulletSpeed,
                     life = w.range / bulletSpeed,
                     damage = dmg,
                     ownerIsPlayer = isPlayer,
                     ownerBotIndex = botIndex,
-                    headshotBias = isPlayer && aiming
+                    headshotBias = isPlayer && (aiming || e.equippedScope >= 2)
                 )
             )
         }
@@ -1803,7 +2456,7 @@ class BattleSimulation {
             spawnParticleLocked(
                 ParticleFx(
                     x = e.x + sin(e.yaw) * 0.45f + rightX * 0.22f,
-                    y = muzzleHeight,
+                    y = muzzleY,
                     z = e.z + cos(e.yaw) * 0.45f + rightZ * 0.22f,
                     vx = rightX * r(1.8f, 3.2f) + r(-0.4f, 0.4f),
                     vy = r(2.0f, 3.6f),
@@ -1820,7 +2473,7 @@ class BattleSimulation {
                 spawnParticleLocked(
                     ParticleFx(
                         x = e.x + sin(e.yaw) * 1.05f,
-                        y = muzzleHeight + 0.03f,
+                        y = muzzleY + 0.03f,
                         z = e.z + cos(e.yaw) * 1.05f,
                         vx = sin(e.yaw) * 1.6f + r(-0.4f, 0.4f),
                         vy = r(0.35f, 0.9f),
@@ -1837,19 +2490,19 @@ class BattleSimulation {
 
         if (isPlayer) {
             val kickStrength = when (e.weaponId) {
-                in 26..33 -> 0.085f
+                in 26..33, 14 -> 0.085f
                 in 20..25 -> 0.095f
                 in 6..11 -> 0.022f
                 else -> 0.036f
-            } * stanceScale * (if (aiming) 0.72f else 1f)
-            recoilPitch = (recoilPitch + kickStrength).coerceAtMost(0.24f)
-            recoilYaw = (recoilYaw + r(-kickStrength * 0.35f, kickStrength * 0.35f)).coerceIn(-0.08f, 0.08f)
-            crosshairBloom = (crosshairBloom + kickStrength * 9f).coerceAtMost(1.35f)
-            cameraShake = max(cameraShake, kickStrength * 2.2f)
+            } * stanceScale * compScale * (if (aiming) 0.68f else 1f)
+            recoilPitch = (recoilPitch + kickStrength).coerceAtMost(0.22f)
+            recoilYaw = (recoilYaw + r(-kickStrength * 0.30f, kickStrength * 0.30f)).coerceIn(-0.07f, 0.07f)
+            crosshairBloom = (crosshairBloom + kickStrength * 8.5f * gripScale).coerceAtMost(1.30f)
+            cameraShake = max(cameraShake, kickStrength * 1.9f)
         }
 
         if (isPlayer && e.magAmmo <= 0 && e.ammo > 0) {
-            e.reloadingTimer = 1.35f
+            e.reloadingTimer = if (e.hasExtendedMag) 0.95f else 1.35f
             enqueueSoundLocked(SfxType.RELOAD)
         }
     }
@@ -1864,7 +2517,9 @@ class BattleSimulation {
         if (e.dead) return
         e.dead = true
         if (byPlayer && e !== player) kills++
-        addLootLocked(e.x, e.z, if (e.weaponId > 0) e.weaponId else -1)
+        if (e !== player) {
+            addLootLocked(e.x, e.z, -5, storedWeaponId = e.weaponId, storedCoins = 40 + rng.nextInt(30))
+        }
         val hsTag = if (headshot) " 🎯" else ""
         val feedText = "$killerName [$weaponName$hsTag] ➔ ${e.name}"
         killFeed.add(0, KillFeedEntry(feedText, isPlayer = byPlayer || e === player))
@@ -1874,7 +2529,8 @@ class BattleSimulation {
     private fun moveEntityLocked(e: Combatant, dx: Float, dz: Float, dt: Float, speed: Float) {
         val targetVx = dx * speed
         val targetVz = dz * speed
-        val accel = if (abs(dx) + abs(dz) > 0.05f) min(1f, dt * 10.5f) else min(1f, dt * 13.5f)
+        val hasInput = abs(dx) + abs(dz) > 0.05f
+        val accel = if (hasInput) min(1f, dt * 16f) else min(1f, dt * 20f)
         e.vx += (targetVx - e.vx) * accel
         e.vz += (targetVz - e.vz) * accel
         e.x = (e.x + e.vx * dt).coerceIn(1f, mapSize - 1f)
@@ -1886,10 +2542,33 @@ class BattleSimulation {
             val d = hypot(ex, ez)
             val minD = o.r + 0.5f
             if (d < minD && d > 0.0001f) {
-                e.x = o.x + (ex / d) * minD
-                e.z = o.z + (ez / d) * minD
-                e.vx *= 0.4f
-                e.vz *= 0.4f
+                val nx = ex / d
+                val nz = ez / d
+                e.x = o.x + nx * minD
+                e.z = o.z + nz * minD
+                // Smooth wall sliding along tangent instead of getting stuck
+                val vn = e.vx * nx + e.vz * nz
+                if (vn < 0f) {
+                    e.vx -= nx * vn
+                    e.vz -= nz * vn
+                }
+            }
+        }
+        for (vm in vendingMachines) {
+            val ex = e.x - vm.x
+            val ez = e.z - vm.z
+            val d = hypot(ex, ez)
+            val minD = 1.25f
+            if (d < minD && d > 0.0001f) {
+                val nx = ex / d
+                val nz = ez / d
+                e.x = vm.x + nx * minD
+                e.z = vm.z + nz * minD
+                val vn = e.vx * nx + e.vz * nz
+                if (vn < 0f) {
+                    e.vx -= nx * vn
+                    e.vz -= nz * vn
+                }
             }
         }
     }
@@ -1906,21 +2585,46 @@ class BattleSimulation {
             player.freefalling && !player.parachuteOpen -> "اضغط 🪂 لفتح الباراشوت"
             player.reloadingTimer > 0f -> "🔄 جاري إعادة التعمير..."
             player.healingTimer > 0f -> "🩹 جاري العلاج..."
+            player.boosterTimer > 0f -> "⚡ جاري شرب مشروب الطاقة..."
             else -> ""
+        }
+        val nearVm = if (player.inPlane || player.freefalling || player.dead) null else {
+            vendingMachines.firstOrNull { hypot(it.x - player.x, it.z - player.z) < 7.8f }
         }
         val nearby = if (player.inPlane || player.freefalling || player.dead) {
             emptyList()
         } else {
             loot.asSequence()
                 .map { it to hypot(it.x - player.x, it.z - player.z) }
-                .filter { it.second < 6f }
+                .filter { it.second < 6.8f }
                 .sortedBy { it.second }
                 .take(5)
                 .map { (item, _) ->
                     val label = when (item.kind) {
                         -1 -> "🩹 حقيبة إسعاف"
                         -2 -> "📦 ذخيرة ×45"
-                        -3 -> "🎁 صندوق الإمداد النادر"
+                        -3 -> "🎁 دروب السماء (سلاح نادر + درع Lv.3)"
+                        -4 -> "💰 عملات الميدان +${max(20, item.storedCoins)}"
+                        -5 -> {
+                            val wLabel = if (item.storedWeaponId > 0) GameCatalog.WEAPONS[item.storedWeaponId].name else "ذخيرة"
+                            "⚰️ صندوق ميتين ($wLabel +${max(35, item.storedCoins)}💰)"
+                        }
+                        -6 -> "🪖 خوذة Lv.${item.storedWeaponId.coerceIn(1, 3)}"
+                        -7 -> "🦺 درع Lv.${item.storedWeaponId.coerceIn(1, 3)}"
+                        -8 -> "🎒 شنطة ظهر Lv.${item.storedWeaponId.coerceIn(1, 3)}"
+                        -9 -> when (item.storedWeaponId) {
+                            4 -> "🔭 سكوب 8x"
+                            3 -> "🔭 سكوب 4x"
+                            2 -> "🔭 سكوب 2x"
+                            else -> "🔴 ريد دوت (1x)"
+                        }
+                        -10 -> if (item.storedWeaponId == 1) "💊 مسكن ألم" else "🥤 مشروب طاقة"
+                        -11 -> when (item.storedWeaponId) {
+                            0 -> "🔇 كاتم/معوض ارتداد"
+                            1 -> "📥 مخزن موسع"
+                            else -> "🦾 مقبض عمودي"
+                        }
+                        -12 -> "🌫️ قنبلة دخان"
                         else -> "🔫 ${GameCatalog.WEAPONS[item.kind].name}"
                     }
                     NearbyLootUi(item.id, item.kind, label)
@@ -1930,20 +2634,29 @@ class BattleSimulation {
 
         val yawDeg = (((Math.toDegrees(player.yaw.toDouble()).toFloat() % 360f) + 360f) % 360f)
         val drop = supplyDrop
+        val activeScopeName = when (player.equippedScope) {
+            4 -> "8x"
+            3 -> "4x"
+            2 -> "2x"
+            1 -> "r"
+            else -> wSpec.scopeType ?: "i"
+        }
 
         HudSnapshot(
             aliveCount = aliveCount,
             kills = kills,
             zoneTimerSec = max(0, zone.timer.toInt()),
             hp = max(0f, player.hp),
+            armor = max(0f, player.armor),
+            matchCoins = player.matchCoins,
             magAmmo = player.magAmmo,
-            magSize = weaponMagSize(player.weaponId),
+            magSize = weaponMagSize(player.weaponId, player.hasExtendedMag),
             ammo = player.ammo,
             reloading = player.reloadingTimer > 0f,
             medkits = player.medkits,
             healingProgress = if (player.healingTimer > 0f) (1f - player.healingTimer / 1.6f).coerceIn(0f, 1f) else 0f,
             primaryWeaponName = wPrimary.name,
-            primaryScopeType = wSpec.scopeType ?: "i",
+            primaryScopeType = activeScopeName,
             secondaryWeaponName = wSec,
             statusHint = hint,
             inPlane = player.inPlane,
@@ -1951,6 +2664,10 @@ class BattleSimulation {
             parachuteOpen = player.parachuteOpen,
             nearCar = nearCar,
             inCar = drivingCar != null,
+            nearVendingMachine = nearVm != null,
+            nearVendingLabel = nearVm?.label ?: "",
+            supplyDropActive = drop != null && !drop.opened,
+            supplyDropLanded = drop?.landed == true && !drop.opened,
             firstPerson = firstPerson,
             autoRun = autoRun,
             crouching = player.crouching,
@@ -1977,6 +2694,8 @@ class BattleSimulation {
                 targetZoneZ = zone.targetZ,
                 targetZoneR = zone.targetR,
                 cars = cars.map { MinimapCar(it.x, it.z) },
+                vendingMachines = vendingMachines.map { MinimapCar(it.x, it.z) },
+                deathCrates = loot.asSequence().filter { it.kind == -5 }.map { MinimapCar(it.x, it.z) }.toList(),
                 supplyDropX = drop?.takeIf { !it.opened }?.x,
                 supplyDropZ = drop?.takeIf { !it.opened }?.z
             ),
@@ -1988,7 +2707,21 @@ class BattleSimulation {
             remotePlayerCount = remotePlayers.count { it.alive },
             isArenaMode = config.mode == "arena",
             arenaTimeLeftSec = if (config.mode == "arena") max(0, zone.timer.toInt()) else 0,
-            crosshairBloom = crosshairBloom
+            crosshairBloom = crosshairBloom,
+            helmetLevel = player.helmetLevel,
+            vestLevel = player.vestLevel,
+            backpackLevel = player.backpackLevel,
+            boost = player.boost,
+            boostersCount = player.energyDrinks + player.painkillers,
+            boosterProgress = if (player.boosterTimer > 0f) (1f - player.boosterTimer / 1.3f).coerceIn(0f, 1f) else 0f,
+            equippedScope = player.equippedScope,
+            ownedScopesMask = player.ownedScopesMask,
+            hasCompensator = player.hasCompensator,
+            hasExtendedMag = player.hasExtendedMag,
+            hasForegrip = player.hasForegrip,
+            fragCount = player.fragGrenades,
+            smokeCount = player.smokeGrenades,
+            selectedThrowable = player.selectedThrowable
         )
     }
 

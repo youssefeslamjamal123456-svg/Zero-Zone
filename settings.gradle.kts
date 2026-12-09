@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Zone Zero"
+rootProject.name = "Strike Zone"
 
 include(":app")

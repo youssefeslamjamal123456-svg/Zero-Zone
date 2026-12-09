@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,8 +42,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +68,8 @@ import com.example.ui.theme.AmberGold
 import com.example.ui.theme.HealthGreen
 import com.example.ui.theme.TacticalCrimson
 import com.example.ui.theme.TacticalTeal
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -381,13 +387,37 @@ fun FriendsTab(profile: PlayerProfile, viewModel: GameViewModel) {
     val context = LocalContext.current
     val friendships by viewModel.friendships.collectAsStateWithLifecycle()
     val foundFriend by viewModel.foundFriend.collectAsStateWithLifecycle()
+    val friendsPresence by viewModel.friendsPresence.collectAsStateWithLifecycle()
     val activeRoomCode by viewModel.activeRoomCode.collectAsStateWithLifecycle()
     var searchCode by remember { mutableStateOf("") }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val myCode = profile.resolvedFriendCode()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshFriendsPresence()
+        while (isActive) {
+            delay(15_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
 
     val incoming = friendships.filter { it.status == "pending" && it.targetUid == viewModel.myUid }
     val outgoing = friendships.filter { it.status == "pending" && it.requesterUid == viewModel.myUid }
-    val accepted = friendships.filter { it.status == "accepted" }
+    val acceptedRaw = friendships.filter { it.status == "accepted" }
+    val accepted = remember(acceptedRaw, friendsPresence, nowMs) {
+        acceptedRaw.sortedWith(
+            compareByDescending<com.example.data.Friendship> { f ->
+                val p = friendsPresence[f.otherCode(viewModel.myUid).uppercase()]
+                p?.isActivelyOnlineNow(nowMs) == true
+            }.thenByDescending { f ->
+                val p = friendsPresence[f.otherCode(viewModel.myUid).uppercase()]
+                (p?.lastSeenAt ?: p?.updatedAt)?.toDate()?.time ?: 0L
+            }
+        )
+    }
+    val onlineFriendsCount = accepted.count { f ->
+        friendsPresence[f.otherCode(viewModel.myUid).uppercase()]?.isActivelyOnlineNow(nowMs) == true
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // My Friend Code
@@ -508,29 +538,103 @@ fun FriendsTab(profile: PlayerProfile, viewModel: GameViewModel) {
             }
         }
 
-        Text("👥 أصدقائي (${accepted.size})", color = AmberGold, style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "👥 أصدقائي ($onlineFriendsCount متصل من ${accepted.size})",
+                color = AmberGold,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            IconButton(
+                onClick = {
+                    nowMs = System.currentTimeMillis()
+                    viewModel.refreshFriendsPresence()
+                    viewModel.showBanner("🔄 تم تحديث حالة الأصدقاء")
+                },
+                modifier = Modifier.size(48.dp).testTag("refresh_friends_presence_button")
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "تحديث حالة الأصدقاء", tint = TacticalTeal)
+            }
+        }
         if (accepted.isEmpty()) {
             Text("لا يوجد أصدقاء مضافون بعد — شارك كودك أو ابحث بكود صديقك!", color = Color.White.copy(alpha = 0.7f))
         } else {
             accepted.forEach { f ->
-                Surface(color = Color(0x22FFFFFF), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                val code = f.otherCode(viewModel.myUid).uppercase()
+                val presence = friendsPresence[code]
+                val isOnline = presence?.isActivelyOnlineNow(nowMs) == true
+                val statusLabel = presence?.formatArabicLastSeen(nowMs) ?: "⚪ لم يفتح اللعبة حديثاً"
+                Surface(
+                    color = if (isOnline) Color(0x301B3424) else Color(0x22FFFFFF),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = 1.dp,
+                            color = if (isOnline) HealthGreen.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(f.otherName(viewModel.myUid), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text(f.otherCode(viewModel.myUid), color = TacticalTeal, style = MaterialTheme.typography.labelSmall)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isOnline) HealthGreen else Color(0xFF7D8580))
+                                )
+                                Column {
+                                    Text(
+                                        text = presence?.displayName?.ifBlank { null } ?: f.otherName(viewModel.myUid),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = statusLabel,
+                                        color = if (isOnline) HealthGreen else Color.White.copy(alpha = 0.68f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isOnline) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = if (presence != null) {
+                                            "$code • Lv.${presence.level} • 🏆 ${presence.totalWins} • ☠ ${presence.totalKills}"
+                                        } else {
+                                            code
+                                        },
+                                        color = TacticalTeal.copy(alpha = 0.9f),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (!activeRoomCode.isNullOrBlank()) {
-                                    Button(
-                                        onClick = { viewModel.inviteFriendToActiveRoom(f.id) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) { Text("دعوة للروم") }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Button(
+                                    onClick = {
+                                        viewModel.quickInviteFriendToRoom(
+                                            profile = profile,
+                                            pairId = f.id,
+                                            friendName = f.otherName(viewModel.myUid)
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isOnline) AmberGold else Color(0xFF435048),
+                                        contentColor = if (isOnline) Color.Black else Color.White
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(if (!activeRoomCode.isNullOrBlank()) "دعوة" else "العب معه", fontWeight = FontWeight.Bold)
                                 }
                                 IconButton(
                                     onClick = { viewModel.removeFriendship(f.id) },
@@ -538,6 +642,18 @@ fun FriendsTab(profile: PlayerProfile, viewModel: GameViewModel) {
                                 ) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "حذف الصديق", tint = TacticalCrimson)
                                 }
+                            }
+                        }
+                        if (presence != null && isOnline && presence.currentRoomCode.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { viewModel.joinRoomByCode(profile, presence.currentRoomCode) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = "🎮 متواجد حالياً في روم ${presence.currentRoomCode} — انضم إليه",
+                                    color = AmberGold,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                         if (f.roomInviteCode.isNotBlank()) {

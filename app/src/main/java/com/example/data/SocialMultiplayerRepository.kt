@@ -7,8 +7,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -27,6 +31,13 @@ interface SocialMultiplayerDataSource {
     suspend fun acceptFriendRequest(pairId: String): Result<Unit>
     suspend fun removeFriendship(pairId: String): Result<Unit>
     suspend fun sendRoomInvite(pairId: String, roomCode: String): Result<Unit>
+    suspend fun updatePresence(
+        profile: PlayerProfile,
+        online: Boolean,
+        activityStatus: String,
+        roomCode: String = ""
+    ): Result<Unit>
+    suspend fun fetchFriendsPresence(friendCodes: List<String>): Map<String, FriendLookup>
 
     fun observeOpenRooms(): Flow<List<OnlineRoom>>
     fun observeRoom(roomCode: String): Flow<OnlineRoom?>
@@ -84,6 +95,13 @@ class OfflineSocialMultiplayerRepository : SocialMultiplayerDataSource {
     override suspend fun acceptFriendRequest(pairId: String): Result<Unit> = Result.success(Unit)
     override suspend fun removeFriendship(pairId: String): Result<Unit> = Result.success(Unit)
     override suspend fun sendRoomInvite(pairId: String, roomCode: String): Result<Unit> = Result.success(Unit)
+    override suspend fun updatePresence(
+        profile: PlayerProfile,
+        online: Boolean,
+        activityStatus: String,
+        roomCode: String
+    ): Result<Unit> = Result.success(Unit)
+    override suspend fun fetchFriendsPresence(friendCodes: List<String>): Map<String, FriendLookup> = emptyMap()
     override fun observeOpenRooms(): Flow<List<OnlineRoom>> = flowOf(emptyList())
     override fun observeRoom(roomCode: String): Flow<OnlineRoom?> = flowOf(null)
     override fun observeRoomPlayers(roomCode: String): Flow<List<RoomPlayerState>> = flowOf(emptyList())
@@ -142,7 +160,7 @@ class FirestoreSocialMultiplayerRepository(
             requireUid()
             val doc = db.collection("friendCodes").document(clean).get().await()
             if (!doc.exists()) Result.success(null)
-            else Result.success(doc.toObject(FriendLookup::class.java))
+            else Result.success(doc.toObject(FriendLookup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -226,6 +244,70 @@ class FirestoreSocialMultiplayerRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "friendships/$pairId")
             Result.failure(e)
+        }
+    }
+
+    override suspend fun updatePresence(
+        profile: PlayerProfile,
+        online: Boolean,
+        activityStatus: String,
+        roomCode: String
+    ): Result<Unit> {
+        return try {
+            val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+            val code = profile.resolvedFriendCode().trim().uppercase().take(16)
+            if (code.length < 3) return Result.success(Unit)
+            val safeStatus = when (activityStatus) {
+                "playing", "lobby", "offline" -> activityStatus
+                else -> if (online) "lobby" else "offline"
+            }
+            val payload = mapOf(
+                "userId" to uid,
+                "friendCode" to code,
+                "displayName" to profile.displayName.ifBlank { "Commander" }.take(60),
+                "level" to profile.accountLevel().coerceIn(1, 100).toLong(),
+                "equippedChar" to profile.equippedChar.ifBlank { "c0" }.take(24),
+                "totalWins" to profile.totalWins.coerceAtLeast(0L),
+                "totalKills" to profile.totalKills.coerceAtLeast(0L),
+                "online" to online,
+                "activityStatus" to safeStatus,
+                "currentRoomCode" to roomCode.trim().uppercase().take(16),
+                "lastSeenAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("friendCodes").document(code).set(payload, SetOptions.merge()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun fetchFriendsPresence(friendCodes: List<String>): Map<String, FriendLookup> {
+        if (auth.currentUser == null) return emptyMap()
+        val validCodes = friendCodes
+            .map { it.trim().uppercase().replace(Regex("[^A-Z0-9_\\-]"), "") }
+            .filter { it.length in 3..16 }
+            .distinct()
+            .take(40)
+        if (validCodes.isEmpty()) return emptyMap()
+        return coroutineScope {
+            validCodes.map { code ->
+                async {
+                    try {
+                        val snap = db.collection("friendCodes").document(code).get().await()
+                        if (snap.exists()) {
+                            snap.toObject(FriendLookup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.let { code to it }
+                        } else null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull().toMap()
         }
     }
 

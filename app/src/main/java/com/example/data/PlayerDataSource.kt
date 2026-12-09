@@ -146,7 +146,8 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
                             val coords = v as? Map<*, *> ?: return@mapNotNull null
                             val x = (coords["x"] as? Number)?.toDouble() ?: return@mapNotNull null
                             val y = (coords["y"] as? Number)?.toDouble() ?: return@mapNotNull null
-                            btnId to mapOf("x" to x, "y" to y)
+                            val s = (coords["s"] as? Number)?.toDouble() ?: 1.0
+                            btnId to mapOf("x" to x, "y" to y, "s" to s)
                         }.toMap()
                         updated.copy(hudPositions = parsed)
                     } else updated
@@ -294,6 +295,7 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
                 hudJson.put(k, JSONObject().apply {
                     put("x", coords["x"] ?: 0.0)
                     put("y", coords["y"] ?: 0.0)
+                    put("s", coords["s"] ?: 1.0)
                 })
             }
             put("hudPositions", hudJson)
@@ -359,7 +361,8 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
             val inner = obj.optJSONObject(k) ?: return@forEach
             result[k] = mapOf(
                 "x" to inner.optDouble("x", 0.0),
-                "y" to inner.optDouble("y", 0.0)
+                "y" to inner.optDouble("y", 0.0),
+                "s" to inner.optDouble("s", 1.0)
             )
         }
         return result

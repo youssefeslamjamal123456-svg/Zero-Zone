@@ -75,6 +75,10 @@ service cloud.firestore {
              data.equippedChar is string && data.equippedChar.size() >= 1 && data.equippedChar.size() <= 24 &&
              data.totalWins is int && data.totalWins >= 0 && data.totalWins <= 1000000 &&
              data.totalKills is int && data.totalKills >= 0 && data.totalKills <= 10000000 &&
+             (!('online' in data) || data.online is bool) &&
+             (!('activityStatus' in data) || (data.activityStatus is string && (data.activityStatus == 'lobby' || data.activityStatus == 'playing' || data.activityStatus == 'offline'))) &&
+             (!('currentRoomCode' in data) || (data.currentRoomCode is string && data.currentRoomCode.size() <= 16)) &&
+             (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -213,7 +217,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'friendCode', 'displayName', 'level',
-                         'equippedChar', 'totalWins', 'totalKills', 'updatedAt'
+                         'equippedChar', 'totalWins', 'totalKills',
+                         'online', 'activityStatus', 'currentRoomCode', 'lastSeenAt', 'updatedAt'
                        ]) &&
                        isValidFriendLookup(incoming(), friendCode);
 
@@ -222,7 +227,12 @@ service cloud.firestore {
                        existing().userId == request.auth.uid &&
                        isValidFriendLookup(incoming(), friendCode) &&
                        incoming().userId == existing().userId &&
-                       incoming().friendCode == existing().friendCode;
+                       incoming().friendCode == existing().friendCode &&
+                       incoming().keys().hasOnly([
+                         'userId', 'friendCode', 'displayName', 'level',
+                         'equippedChar', 'totalWins', 'totalKills',
+                         'online', 'activityStatus', 'currentRoomCode', 'lastSeenAt', 'updatedAt'
+                       ]);
 
       allow delete: if false;
     }

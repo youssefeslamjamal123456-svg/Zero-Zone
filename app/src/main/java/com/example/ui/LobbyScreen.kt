@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,17 +36,24 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.billing.PlayBillingManager
 import com.example.data.GameSettings
 import com.example.data.MatchRecord
@@ -56,6 +64,7 @@ import com.example.ui.theme.AmberGold
 import com.example.ui.theme.TacticalCard
 import com.example.ui.theme.TacticalCrimson
 import com.example.ui.theme.TacticalTeal
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -72,57 +81,92 @@ fun LobbyScreen(
     onDismissBanner: () -> Unit,
     onDismissGacha: () -> Unit,
     onSignOut: (() -> Unit)?,
+    onSwitchToOffline: (() -> Unit)? = null,
     viewModel: GameViewModel,
     billingManager: PlayBillingManager
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        Color(0xD910180E),
-                        Color(0x9910180E),
-                        Color(0x2210180E)
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (profileState !is UiState.Success) {
+            Image(
+                painter = painterResource(id = R.drawable.zone_zero_cover_1796817981158),
+                contentDescription = "غلاف منطقة الصفر",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xD910180E),
+                            Color(0x9910180E),
+                            Color(0x2210180E)
+                        )
                     )
                 )
-            )
-            .safeDrawingPadding()
-            .padding(12.dp)
-    ) {
-        when (profileState) {
-            UiState.Loading -> {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CircularProgressIndicator(color = AmberGold)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("جاري تحميل حساب القائد...", color = Color.White, fontWeight = FontWeight.Bold)
-                    if (onSignOut != null) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(onClick = onSignOut) {
-                            Text("تغيير الحساب / رجوع", color = Color.White)
+                .safeDrawingPadding()
+                .padding(12.dp)
+        ) {
+            when (profileState) {
+                UiState.Loading -> {
+                    var showBypassHint by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        delay(2800L)
+                        showBypassHint = true
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(color = AmberGold)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("جاري تحميل حساب القائد...", color = Color.White, fontWeight = FontWeight.Bold)
+                        if (showBypassHint && onSwitchToOffline != null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = onSwitchToOffline,
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                                modifier = Modifier.testTag("loading_offline_bypass_button")
+                            ) {
+                                Text("⚡ الدخول فوراً (وضع أوفلاين)", fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                        if (onSignOut != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(onClick = onSignOut) {
+                                Text("تغيير الحساب / رجوع", color = Color.White)
+                            }
                         }
                     }
                 }
-            }
-            is UiState.Error -> {
-                Surface(
-                    color = TacticalCard,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                is UiState.Error -> {
+                    Surface(
+                        color = TacticalCard,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp)
                     ) {
-                        Text(profileState.message, color = TacticalCrimson)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = { viewModel.retryProfileInitialization() }) {
-                                Text("🔄 إعادة المحاولة")
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(profileState.message, color = TacticalCrimson)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = { viewModel.retryProfileInitialization() }) {
+                                    Text("🔄 إعادة المحاولة")
+                                }
+                                if (onSwitchToOffline != null) {
+                                    Button(
+                                        onClick = onSwitchToOffline,
+                                        colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                                        modifier = Modifier.testTag("error_offline_bypass_button")
+                                    ) {
+                                        Text("⚡ ادخل أوفلاين", fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
                             }
                             if (onSignOut != null) {
                                 OutlinedButton(onClick = onSignOut) {
@@ -132,8 +176,7 @@ fun LobbyScreen(
                         }
                     }
                 }
-            }
-            is UiState.Success -> {
+                is UiState.Success -> {
                 val profile = profileState.data
                 Surface(
                     color = Color(0xCC121B10),
@@ -158,7 +201,7 @@ fun LobbyScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
-                                    text = "🎯 ZONE ZERO",
+                                    text = "🎯 STRIKE ZONE",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = AmberGold,
                                     fontWeight = FontWeight.ExtraBold
@@ -282,6 +325,7 @@ fun LobbyScreen(
                         ) {
                             when (selectedTab) {
                                 LobbyTab.PLAY -> PlayTab(profile, viewModel)
+                                LobbyTab.PASS -> RoyalePassTab(profile, viewModel)
                                 LobbyTab.ROOMS -> RoomsTab(profile, viewModel)
                                 LobbyTab.FRIENDS -> FriendsTab(profile, viewModel)
                                 LobbyTab.ZZC_STORE -> ZzcStoreTab(profile, viewModel, billingManager)
@@ -305,9 +349,21 @@ fun LobbyScreen(
                 }
             }
         }
+        }
 
         if (gachaResult != null) {
-            GachaResultDialog(result = gachaResult, onDismiss = onDismissGacha)
+            val activeProfile = (profileState as? UiState.Success)?.data
+            GachaResultDialog(
+                result = gachaResult,
+                profile = activeProfile,
+                onEquipSkin = { skin ->
+                    if (activeProfile != null) {
+                        viewModel.equipSkin(activeProfile, skin)
+                        viewModel.showBanner("⚡ تم تجهيز ${skin.name}")
+                    }
+                },
+                onDismiss = onDismissGacha
+            )
         }
     }
 }
@@ -710,6 +766,188 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
         ) {
             Text(value, style = MaterialTheme.typography.headlineMedium, color = AmberGold)
             Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+        }
+    }
+}
+
+@Composable
+private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
+    val level = profile.accountLevel()
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            color = Color(0x443B290A),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.5.dp, AmberGold, RoundedCornerShape(14.dp))
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🎖️ رويال باس — الموسم 1 (Strike Force)",
+                        color = AmberGold,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text("RP Lv.$level", color = Color(0xFF5CE1FF), fontWeight = FontWeight.ExtraBold)
+                }
+                LinearProgressIndicator(
+                    progress = { profile.xpProgressFraction() },
+                    color = AmberGold,
+                    trackColor = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
+                )
+                Text(
+                    text = "مباريات: ${profile.totalMatches} • قتلى: ${profile.totalKills} • انتصارات: ${profile.totalWins}",
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+
+        Text("🎯 مهام القتال (استلم جوائز فورية)", style = MaterialTheme.typography.titleMedium, color = AmberGold)
+
+        PassRewardCard(
+            id = "rp_m1",
+            title = "إتمام مباراة واحدة (${minOf(profile.totalMatches, 1L)}/1)",
+            rewardText = "+150 🪙",
+            progress = if (profile.totalMatches >= 1L) 1f else 0f,
+            completed = profile.totalMatches >= 1L,
+            claimed = profile.ownedSkins.contains("rp_m1"),
+            onClaim = { viewModel.claimPassReward(profile, "rp_m1", reqMatches = 1L, rewardCoins = 150L) }
+        )
+        PassRewardCard(
+            id = "rp_k5",
+            title = "القضاء على 5 أعداء (${minOf(profile.totalKills, 5L)}/5)",
+            rewardText = "+250 🪙 + 2 🔩",
+            progress = (profile.totalKills.toFloat() / 5f).coerceIn(0f, 1f),
+            completed = profile.totalKills >= 5L,
+            claimed = profile.ownedSkins.contains("rp_k5"),
+            onClaim = { viewModel.claimPassReward(profile, "rp_k5", reqKills = 5L, rewardCoins = 250L, rewardMaterials = 2L) }
+        )
+        PassRewardCard(
+            id = "rp_k15",
+            title = "صياد القتلى: 15 قتيل (${minOf(profile.totalKills, 15L)}/15)",
+            rewardText = "+450 🪙 + 5 ⚡ ZC",
+            progress = (profile.totalKills.toFloat() / 15f).coerceIn(0f, 1f),
+            completed = profile.totalKills >= 15L,
+            claimed = profile.ownedSkins.contains("rp_k15"),
+            onClaim = { viewModel.claimPassReward(profile, "rp_k15", reqKills = 15L, rewardCoins = 450L, rewardZzc = 5L) }
+        )
+        PassRewardCard(
+            id = "rp_w1",
+            title = "تحقيق أول فوز #1 Chicken Dinner (${minOf(profile.totalWins, 1L)}/1)",
+            rewardText = "+600 🪙 + 10 ⚡ ZC + 3 🔩",
+            progress = if (profile.totalWins >= 1L) 1f else 0f,
+            completed = profile.totalWins >= 1L,
+            claimed = profile.ownedSkins.contains("rp_w1"),
+            onClaim = { viewModel.claimPassReward(profile, "rp_w1", reqWins = 1L, rewardCoins = 600L, rewardZzc = 10L, rewardMaterials = 3L) }
+        )
+
+        Text("🏆 جوائز مستويات الباس (RP Tiers)", style = MaterialTheme.typography.titleMedium, color = TacticalTeal)
+
+        PassRewardCard(
+            id = "rp_lv2",
+            title = "الوصول لمستوى RP 2",
+            rewardText = "+300 🪙",
+            progress = (level / 2f).coerceIn(0f, 1f),
+            completed = level >= 2,
+            claimed = profile.ownedSkins.contains("rp_lv2"),
+            onClaim = { viewModel.claimPassReward(profile, "rp_lv2", reqLevel = 2, rewardCoins = 300L) }
+        )
+        PassRewardCard(
+            id = "rp_lv4",
+            title = "الوصول لمستوى RP 4",
+            rewardText = "+300 🪙 + 3 🔩",
+            progress = (level / 4f).coerceIn(0f, 1f),
+            completed = level >= 4,
+            claimed = profile.ownedSkins.contains("rp_lv4"),
+            onClaim = { viewModel.claimPassReward(profile, "rp_lv4", reqLevel = 4, rewardCoins = 300L, rewardMaterials = 3L) }
+        )
+        PassRewardCard(
+            id = "rp_lv7",
+            title = "الوصول لمستوى RP 7",
+            rewardText = "+12 ⚡ ZC",
+            progress = (level / 7f).coerceIn(0f, 1f),
+            completed = level >= 7,
+            claimed = profile.ownedSkins.contains("rp_lv7"),
+            onClaim = { viewModel.claimPassReward(profile, "rp_lv7", reqLevel = 7, rewardZzc = 12L) }
+        )
+        PassRewardCard(
+            id = "rp_lv10",
+            title = "الوصول لمستوى RP 10 (الجائزة الكبرى)",
+            rewardText = "+1000 🪙 + 5 🔩 + 20 ⚡ ZC",
+            progress = (level / 10f).coerceIn(0f, 1f),
+            completed = level >= 10,
+            claimed = profile.ownedSkins.contains("rp_lv10"),
+            onClaim = { viewModel.claimPassReward(profile, "rp_lv10", reqLevel = 10, rewardCoins = 1000L, rewardZzc = 20L, rewardMaterials = 5L) }
+        )
+    }
+}
+
+@Composable
+private fun PassRewardCard(
+    id: String,
+    title: String,
+    rewardText: String,
+    progress: Float,
+    completed: Boolean,
+    claimed: Boolean,
+    onClaim: () -> Unit
+) {
+    Surface(
+        color = if (claimed) Color(0x22203824) else Color(0x28FFFFFF),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                when {
+                    claimed -> Color(0xFF42E67C).copy(alpha = 0.55f)
+                    completed -> AmberGold
+                    else -> Color.White.copy(alpha = 0.18f)
+                },
+                RoundedCornerShape(12.dp)
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("المكافأة: $rewardText", color = AmberGold, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                LinearProgressIndicator(
+                    progress = { progress },
+                    color = if (completed) Color(0xFF42E67C) else TacticalTeal,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                )
+            }
+            when {
+                claimed -> {
+                    Text("✓ تم الاستلام", color = Color(0xFF6DFF6D), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                completed -> {
+                    Button(
+                        onClick = onClaim,
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                        modifier = Modifier.testTag("claim_pass_$id")
+                    ) {
+                        Text("استلام 🎁", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                    }
+                }
+                else -> {
+                    Text("🔒 قيد التقدم", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
+                }
+            }
         }
     }
 }

@@ -160,6 +160,10 @@ class PlayerRepository(
             "equippedChar" to equippedChar.ifBlank { "c0" }.take(24),
             "totalWins" to totalWins.coerceAtLeast(0L),
             "totalKills" to totalKills.coerceAtLeast(0L),
+            "online" to true,
+            "activityStatus" to "lobby",
+            "currentRoomCode" to "",
+            "lastSeenAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
         runCatching {
@@ -243,6 +247,10 @@ class PlayerRepository(
                             "level" to newLevel.toLong(),
                             "totalKills" to updatedTotalKills.coerceAtLeast(0L),
                             "totalWins" to updatedTotalWins.coerceAtLeast(0L),
+                            "online" to true,
+                            "activityStatus" to "lobby",
+                            "currentRoomCode" to "",
+                            "lastSeenAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()

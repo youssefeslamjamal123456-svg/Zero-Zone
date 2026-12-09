@@ -81,7 +81,8 @@ data class PlayerProfile(
     fun hudOffsets(): Map<String, HudOffset> = hudPositions.mapNotNull { (k, v) ->
         val x = (v["x"] as? Number)?.toFloat() ?: return@mapNotNull null
         val y = (v["y"] as? Number)?.toFloat() ?: return@mapNotNull null
-        k to HudOffset(x, y)
+        val s = ((v["s"] as? Number)?.toFloat() ?: 1f).coerceIn(0.65f, 1.65f)
+        k to HudOffset(x, y, s)
     }.toMap()
 
     companion object {
@@ -170,7 +171,7 @@ data class GameSettings(
     )
 }
 
-data class HudOffset(val x: Float, val y: Float)
+data class HudOffset(val x: Float, val y: Float, val scale: Float = 1f)
 
 @Keep
 @IgnoreExtraProperties
@@ -196,8 +197,35 @@ data class FriendLookup(
     val equippedChar: String = "c0",
     val totalWins: Long = 0L,
     val totalKills: Long = 0L,
+    val online: Boolean = false,
+    val activityStatus: String = "offline",
+    val currentRoomCode: String = "",
+    val lastSeenAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
-)
+) {
+    fun isActivelyOnlineNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!online || activityStatus == "offline") return false
+        val tsMs = (lastSeenAt ?: updatedAt)?.toDate()?.time ?: return false
+        return (nowMs - tsMs) <= 3L * 60L * 1000L
+    }
+
+    fun formatArabicLastSeen(nowMs: Long = System.currentTimeMillis()): String {
+        if (isActivelyOnlineNow(nowMs)) {
+            return when (activityStatus) {
+                "playing" -> "⚔️ متصل الآن • داخل معركة"
+                else -> "🟢 متصل الآن • في اللوبي"
+            }
+        }
+        val tsMs = (lastSeenAt ?: updatedAt)?.toDate()?.time ?: return "⚪ غير متصل"
+        val diffSec = ((nowMs - tsMs) / 1000L).coerceAtLeast(0L)
+        return when {
+            diffSec < 60L -> "آخر ظهور: منذ لحظات"
+            diffSec < 3600L -> "آخر ظهور: منذ ${diffSec / 60L} دقيقة"
+            diffSec < 86400L -> "آخر ظهور: منذ ${diffSec / 3600L} ساعة"
+            else -> "آخر ظهور: منذ ${diffSec / 86400L} يوم"
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
