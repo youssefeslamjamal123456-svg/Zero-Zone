@@ -1,5 +1,6 @@
 package com.example.engine3d
 
+import android.content.Context
 import android.graphics.Color
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
@@ -24,6 +25,7 @@ data class LobbyPreviewState(
 )
 
 class GlWorldRenderer(
+    private val context: Context,
     private val sim: BattleSimulation
 ) : GLSurfaceView.Renderer {
 
@@ -55,6 +57,9 @@ class GlWorldRenderer(
     private var fabricTex = 0
     private var faceTex = 0
     private var skinTex = 0
+    private var gunmetalTex = 0
+    private var woodTex = 0
+    private var suvMetalTex = 0
     private var rockTex = 0
     private var barkTex = 0
     private var asphaltTex = 0
@@ -63,10 +68,14 @@ class GlWorldRenderer(
     private var parachuteTex = 0
     private val mapTextures = IntArray(3)
     private val grassTuftTextures = IntArray(3)
+    private val canopyTextures = IntArray(3)
     private val skinTextures = HashMap<String, Int>()
     private val colorCache = HashMap<String, FloatArray>(128)
 
     private lateinit var boxMesh: GlMesh
+    private lateinit var chamferMesh: GlMesh
+    private lateinit var stockMesh: GlMesh
+    private lateinit var bootMesh: GlMesh
     private val terrainMeshes = arrayOfNulls<GlMesh>(3)
     private val roadMeshes = arrayOfNulls<GlMesh>(3)
     private val grassChunkGrid = 6
@@ -153,19 +162,23 @@ class GlWorldRenderer(
         uTex = GLES20.glGetUniformLocation(program, "uTexture")
 
         whiteTex = TextureFactory.createWhiteTexture()
-        fabricTex = TextureFactory.createFabricTexture()
-        faceTex = TextureFactory.createFaceTexture()
-        skinTex = TextureFactory.createSkinTexture()
+        fabricTex = TextureFactory.createFabricTexture(context)
+        faceTex = TextureFactory.createFaceTexture(context)
+        skinTex = TextureFactory.createSkinTexture(context)
+        gunmetalTex = TextureFactory.createGunmetalTexture(context)
+        woodTex = TextureFactory.createWoodStockTexture(context)
+        suvMetalTex = TextureFactory.createSuvMetalTexture(context)
         rockTex = TextureFactory.createRockTexture()
         barkTex = TextureFactory.createBarkTexture()
-        asphaltTex = TextureFactory.createAsphaltTexture()
+        asphaltTex = TextureFactory.createAsphaltTexture(context)
         containerTex = TextureFactory.createContainerTexture()
-        buildingTex = TextureFactory.createBuildingTexture()
+        buildingTex = TextureFactory.createBuildingTexture(context)
         parachuteTex = TextureFactory.createParachuteTexture()
         for (i in 0..2) {
-            mapTextures[i] = TextureFactory.createMapGroundTexture(i)
+            mapTextures[i] = TextureFactory.createMapGroundTexture(context, i)
             grassTuftTextures[i] = TextureFactory.createGrassTuftTexture(i)
-            terrainMeshes[i] = MeshBuilder.terrainGrid(GameCatalog.MAP_SIZE, 78, 68f, i)
+            canopyTextures[i] = TextureFactory.createCanopyTexture(i)
+            terrainMeshes[i] = MeshBuilder.terrainGrid(GameCatalog.MAP_SIZE, 112, 92f, i)
             roadMeshes[i] = MeshBuilder.batchedCrossroads(i)
         }
         builtGrassGeneration = -1
@@ -178,26 +191,29 @@ class GlWorldRenderer(
         }
 
         boxMesh = MeshBuilder.box(1f, 1f, 1f)
-        waterMesh = MeshBuilder.disc(34f, 28)
-        grassMesh = MeshBuilder.grassCluster(1.08f, 0.90f)
-        treeTrunkMesh = MeshBuilder.cylinder(0.22f, 0.36f, 3.4f, 10, smoothSides = true)
+        chamferMesh = MeshBuilder.chamferedBox(1f, 1f, 1f, bevel = 0.16f)
+        stockMesh = MeshBuilder.rifleStock(0.34f)
+        bootMesh = MeshBuilder.combatBoot()
+        waterMesh = MeshBuilder.disc(36f, 32)
+        grassMesh = MeshBuilder.grassCluster(1.12f, 0.92f)
+        treeTrunkMesh = MeshBuilder.cylinder(0.20f, 0.38f, 3.6f, 12, smoothSides = true)
         treeConeMesh = MeshBuilder.cone(1.8f, 4.4f, 8)
         mountainMesh = MeshBuilder.cone(1f, 1f, 7)
-        rockMesh = MeshBuilder.rockPolyhedron(1f)
+        rockMesh = MeshBuilder.sculptedBoulder(1f, 7, 10)
         cylMesh = MeshBuilder.cylinder(0.5f, 0.5f, 1f, 12, smoothSides = true)
         smoothCylMesh = MeshBuilder.cylinder(0.5f, 0.5f, 1f, 16, smoothSides = true)
-        thighMesh = MeshBuilder.cylinder(0.105f, 0.078f, 0.44f, 14, smoothSides = true)
-        shinMesh = MeshBuilder.cylinder(0.076f, 0.056f, 0.43f, 14, smoothSides = true)
-        torsoMesh = MeshBuilder.cylinder(0.225f, 0.17f, 0.52f, 16, smoothSides = true)
-        armUpperMesh = MeshBuilder.cylinder(0.068f, 0.056f, 0.30f, 12, smoothSides = true)
-        armForeMesh = MeshBuilder.cylinder(0.055f, 0.044f, 0.26f, 12, smoothSides = true)
-        headMesh = MeshBuilder.sphere(0.142f, 14, 20, smoothNormals = true)
-        helmetDomeMesh = MeshBuilder.sphere(0.168f, 10, 18, (Math.PI * 0.58).toFloat(), smoothNormals = true)
-        foliageSphereMesh = MeshBuilder.sphere(1.45f, 8, 12, smoothNormals = true)
+        thighMesh = MeshBuilder.sculptedLimb(0.106f, 0.100f, 0.078f, 0.44f, stacks = 5, segments = 14)
+        shinMesh = MeshBuilder.sculptedLimb(0.078f, 0.074f, 0.055f, 0.43f, stacks = 5, segments = 14)
+        torsoMesh = MeshBuilder.sculptedTorso(0.52f, stacks = 8, sectors = 20)
+        armUpperMesh = MeshBuilder.sculptedLimb(0.070f, 0.068f, 0.056f, 0.30f, stacks = 4, segments = 12)
+        armForeMesh = MeshBuilder.sculptedLimb(0.056f, 0.055f, 0.043f, 0.26f, stacks = 4, segments = 12)
+        headMesh = MeshBuilder.anatomicalHead(0.142f, 20, 28)
+        helmetDomeMesh = MeshBuilder.sphere(0.168f, 12, 20, (Math.PI * 0.58).toFloat(), smoothNormals = true)
+        foliageSphereMesh = MeshBuilder.sphere(1.48f, 10, 14, smoothNormals = true)
         shadowDiscMesh = MeshBuilder.disc(0.55f, 16)
         openCylMesh = MeshBuilder.cylinder(1f, 1f, 65f, 40, openEnded = true)
         sphereMesh = MeshBuilder.sphere(1f, 12, 16, smoothNormals = true)
-        parachuteMesh = MeshBuilder.sphere(2.35f, 7, 16, (Math.PI / 2.0).toFloat(), smoothNormals = true)
+        parachuteMesh = MeshBuilder.sphere(2.35f, 8, 18, (Math.PI / 2.0).toFloat(), smoothNormals = true)
         torusMesh = MeshBuilder.torus(0.7f, 0.05f, 6, 24)
         ringMesh = MeshBuilder.ring(0.9f, 1.1f, 18)
     }
@@ -283,7 +299,7 @@ class GlWorldRenderer(
         if (pv?.type == SkinType.PLANE) {
             Matrix.translateM(modelMatrix, 0, 0f, 1.2f, 0f)
             Matrix.scaleM(modelMatrix, 0, 0.25f, 0.25f, 0.25f)
-            drawPlane(modelMatrix, pv.colorA ?: "#cccccc", pv.colorB ?: "#bbbbbb")
+            drawPlane(modelMatrix, pv.colorA ?: "#cccccc", pv.colorB ?: "#bbbbbb", timeSec)
         } else {
             drawCharacter(
                 baseMatrix = modelMatrix,
@@ -305,7 +321,10 @@ class GlWorldRenderer(
                 parachute = false,
                 altitude = 0f,
                 timeSec = timeSec,
-                isLobby = true
+                isLobby = true,
+                helmetLevel = 0,
+                vestLevel = 2,
+                backpackLevel = 1
             )
         }
     }
@@ -404,54 +423,75 @@ class GlWorldRenderer(
                 if (abs(o.x - px) > fogFar && abs(o.z - pz) > fogFar) continue
                 when (o.kind) {
                     0 -> {
+                        // Organic multi-tier tree with flared bark trunk & textured wind-swaying canopy
                         Matrix.setIdentityM(modelMatrix, 0)
-                        Matrix.translateM(modelMatrix, 0, o.x, o.y + 1.65f, o.z)
-                        drawMesh(treeTrunkMesh, modelMatrix, mapCfg.treeTrunkHex, texId = barkTex)
+                        Matrix.translateM(modelMatrix, 0, o.x, o.y + 1.75f, o.z)
+                        Matrix.rotateM(modelMatrix, 0, Math.toDegrees(o.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
+                        drawMesh(treeTrunkMesh, modelMatrix, mapCfg.treeTrunkHex, texId = barkTex, specular = 0.08f)
+
+                        // Canopy crown + asymmetric side boughs
                         Matrix.setIdentityM(modelMatrix, 0)
-                        Matrix.translateM(modelMatrix, 0, o.x, o.y + 4.25f, o.z)
-                        drawMesh(foliageSphereMesh, modelMatrix, mapCfg.treeFoliageHex, texId = fabricTex)
+                        Matrix.translateM(modelMatrix, 0, o.x, o.y + 4.35f, o.z)
+                        drawMesh(foliageSphereMesh, modelMatrix, "#ffffff", texId = canopyTextures[mapIdx], specular = 0.06f)
                         Matrix.setIdentityM(modelMatrix, 0)
-                        Matrix.translateM(modelMatrix, 0, o.x + 0.5f, o.y + 5.25f, o.z - 0.35f)
-                        Matrix.scaleM(modelMatrix, 0, 0.74f, 0.78f, 0.74f)
-                        drawMesh(foliageSphereMesh, modelMatrix, mapCfg.treeFoliageHex, texId = fabricTex)
+                        Matrix.translateM(modelMatrix, 0, o.x + 0.54f, o.y + 5.35f, o.z - 0.36f)
+                        Matrix.scaleM(modelMatrix, 0, 0.78f, 0.80f, 0.78f)
+                        drawMesh(foliageSphereMesh, modelMatrix, "#ffffff", texId = canopyTextures[mapIdx], specular = 0.06f)
                         Matrix.setIdentityM(modelMatrix, 0)
-                        Matrix.translateM(modelMatrix, 0, o.x - 0.48f, o.y + 4.75f, o.z + 0.42f)
-                        Matrix.scaleM(modelMatrix, 0, 0.62f, 0.65f, 0.62f)
-                        drawMesh(foliageSphereMesh, modelMatrix, mapCfg.treeFoliageHex, texId = fabricTex)
+                        Matrix.translateM(modelMatrix, 0, o.x - 0.52f, o.y + 4.82f, o.z + 0.44f)
+                        Matrix.scaleM(modelMatrix, 0, 0.68f, 0.70f, 0.68f)
+                        drawMesh(foliageSphereMesh, modelMatrix, "#ffffff", texId = canopyTextures[mapIdx], specular = 0.06f)
                     }
                     1 -> {
                         Matrix.setIdentityM(modelMatrix, 0)
-                        Matrix.translateM(modelMatrix, 0, o.x, o.y + o.r * 0.48f, o.z)
+                        Matrix.translateM(modelMatrix, 0, o.x, o.y + o.r * 0.44f, o.z)
                         Matrix.rotateM(modelMatrix, 0, Math.toDegrees(o.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
                         Matrix.rotateM(modelMatrix, 0, Math.toDegrees(o.rotX.toDouble()).toFloat(), 1f, 0f, 0f)
                         Matrix.scaleM(modelMatrix, 0, o.r, o.r * 0.85f, o.r)
                         drawMesh(rockMesh, modelMatrix, o.colorHex, texId = rockTex, specular = 0.16f)
                     }
                     2 -> {
-                        // Main concrete building with reflective compound windows
+                        // Main weathered concrete compound building with detailed windows & trim
                         Matrix.setIdentityM(modelMatrix, 0)
                         Matrix.translateM(modelMatrix, 0, o.x, o.y + o.h * 0.5f, o.z)
                         Matrix.scaleM(modelMatrix, 0, o.width, o.h, o.width)
-                        drawMesh(boxMesh, modelMatrix, o.colorHex, texId = buildingTex, specular = 0.22f)
+                        drawMesh(boxMesh, modelMatrix, o.colorHex, texId = buildingTex, specular = 0.20f)
 
-                        // Concrete roof parapet & rooftop AC / vent unit
+                        // Concrete foundation plinth & mid-floor structural trim ledge
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, o.x, o.y + 0.24f, o.z)
+                        Matrix.scaleM(modelMatrix, 0, o.width + 0.28f, 0.48f, o.width + 0.28f)
+                        drawMesh(boxMesh, modelMatrix, "#48453f", texId = rockTex, specular = 0.10f)
+
+                        if (o.h >= 5.5f) {
+                            Matrix.setIdentityM(modelMatrix, 0)
+                            Matrix.translateM(modelMatrix, 0, o.x, o.y + o.h * 0.52f, o.z)
+                            Matrix.scaleM(modelMatrix, 0, o.width + 0.22f, 0.20f, o.width + 0.22f)
+                            drawMesh(boxMesh, modelMatrix, "#5b5750", specular = 0.12f)
+                        }
+
+                        // Concrete roof parapet + rooftop HVAC / water tank unit
                         Matrix.setIdentityM(modelMatrix, 0)
                         Matrix.translateM(modelMatrix, 0, o.x, o.y + o.h + 0.22f, o.z)
                         Matrix.scaleM(modelMatrix, 0, o.width + 0.55f, 0.44f, o.width + 0.55f)
-                        drawMesh(boxMesh, modelMatrix, "#4a453e", specular = 0.12f)
+                        drawMesh(boxMesh, modelMatrix, "#4a453e", texId = rockTex, specular = 0.12f)
 
-                        if (graphicsQuality >= 2) {
+                        if (graphicsQuality >= 1) {
                             Matrix.setIdentityM(modelMatrix, 0)
                             Matrix.translateM(modelMatrix, 0, o.x + o.width * 0.22f, o.y + o.h + 0.8f, o.z - o.width * 0.2f)
-                            Matrix.scaleM(modelMatrix, 0, 1.4f, 0.85f, 1.1f)
-                            drawMesh(boxMesh, modelMatrix, "#5d6469", specular = 0.35f)
+                            Matrix.scaleM(modelMatrix, 0, 1.45f, 0.88f, 1.15f)
+                            drawMesh(boxMesh, modelMatrix, "#5d6469", texId = containerTex, specular = 0.35f)
                         }
 
-                        // Dark armored doorway entrance
+                        // Armored entrance porch canopy & doorway
                         Matrix.setIdentityM(modelMatrix, 0)
                         Matrix.translateM(modelMatrix, 0, o.x, o.y + 1.15f, o.z + o.width * 0.5f + 0.03f)
-                        Matrix.scaleM(modelMatrix, 0, 1.4f, 2.3f, 0.08f)
+                        Matrix.scaleM(modelMatrix, 0, 1.45f, 2.3f, 0.09f)
                         drawMesh(boxMesh, modelMatrix, "#1d1b18")
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, o.x, o.y + 2.36f, o.z + o.width * 0.5f + 0.35f)
+                        Matrix.scaleM(modelMatrix, 0, 1.85f, 0.16f, 0.72f)
+                        drawMesh(boxMesh, modelMatrix, "#494640", specular = 0.14f)
                     }
                     3 -> {
                         // Corrugated steel military shipping container
@@ -539,79 +579,78 @@ class GlWorldRenderer(
                 Matrix.rotateM(modelMatrix, 0, Math.toDegrees(l.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
                 when {
                     l.kind >= 0 -> {
-                        drawBox(modelMatrix, 0f, 0.14f, 0f, 0.18f, 0.18f, 0.95f, GameCatalog.WEAPONS[l.kind].colorHex, specular = 0.5f)
+                        // Full detailed 3D firearm lying naturally on the ground
+                        Matrix.setIdentityM(tmpLocal, 0)
+                        Matrix.translateM(tmpLocal, 0, 0f, 0.14f, 0f)
+                        Matrix.rotateM(tmpLocal, 0, 90f, 0f, 0f, 1f)
+                        Matrix.scaleM(tmpLocal, 0, 1.18f, 1.18f, 1.18f)
+                        Matrix.multiplyMM(tmpGunRoot, 0, modelMatrix, 0, tmpLocal, 0)
+                        drawDetailedGunAtLocal(tmpGunRoot, l.kind, null, 0f, timeSec, false)
                     }
                     l.kind == -1 -> {
-                        drawBox(modelMatrix, 0f, 0.22f, 0f, 0.65f, 0.4f, 0.45f, "#eeeeee")
-                        drawBox(modelMatrix, 0f, 0.44f, 0f, 0.42f, 0.08f, 0.1f, "#dd2222")
-                        drawBox(modelMatrix, 0f, 0.44f, 0f, 0.1f, 0.08f, 0.42f, "#dd2222")
+                        drawChamfer(modelMatrix, 0f, 0.22f, 0f, 0.65f, 0.4f, 0.45f, "#eeeeee", specular = 0.25f)
+                        drawChamfer(modelMatrix, 0f, 0.44f, 0f, 0.42f, 0.08f, 0.1f, "#dd2222")
+                        drawChamfer(modelMatrix, 0f, 0.44f, 0f, 0.1f, 0.08f, 0.42f, "#dd2222")
                     }
                     l.kind == -3 -> {
                         drawSupplyDrop(modelMatrix, withParachute = false, timeSec = timeSec)
                     }
                     l.kind == -4 -> {
                         Matrix.rotateM(modelMatrix, 0, timeSec * 90f, 0f, 1f, 0f)
-                        drawBox(modelMatrix, -0.10f, 0.14f, 0f, 0.22f, 0.18f, 0.22f, "#f5c238", emissive = true, specular = 0.9f)
-                        drawBox(modelMatrix, 0.10f, 0.10f, 0.08f, 0.20f, 0.12f, 0.20f, "#ffd859", emissive = true, specular = 0.9f)
-                        drawBox(modelMatrix, 0.0f, 0.26f, -0.04f, 0.20f, 0.08f, 0.20f, "#ffe885", emissive = true, specular = 0.9f)
+                        drawChamfer(modelMatrix, -0.10f, 0.14f, 0f, 0.22f, 0.18f, 0.22f, "#f5c238", emissive = true, specular = 0.9f)
+                        drawChamfer(modelMatrix, 0.10f, 0.10f, 0.08f, 0.20f, 0.12f, 0.20f, "#ffd859", emissive = true, specular = 0.9f)
+                        drawChamfer(modelMatrix, 0.0f, 0.26f, -0.04f, 0.20f, 0.08f, 0.20f, "#ffe885", emissive = true, specular = 0.9f)
                     }
                     l.kind == -5 -> {
                         drawDeathCrate(modelMatrix, timeSec)
                     }
                     l.kind == -6 -> {
-                        // Ground Helmet dome
                         val col = when (l.storedWeaponId) { 3 -> "#24282c"; 2 -> "#4c5a3e"; else -> "#5e6468" }
                         Matrix.translateM(modelMatrix, 0, 0f, 0.08f, 0f)
                         Matrix.scaleM(modelMatrix, 0, 1.4f, 1.4f, 1.4f)
-                        drawMesh(helmetDomeMesh, modelMatrix, col, specular = 0.45f)
+                        drawMesh(helmetDomeMesh, modelMatrix, col, texId = fabricTex, specular = 0.45f)
                     }
                     l.kind == -7 -> {
-                        // Ground Kevlar Vest
                         val col = when (l.storedWeaponId) { 3 -> "#22262a"; 2 -> "#384430"; else -> "#4d5256" }
-                        drawBox(modelMatrix, 0f, 0.18f, 0f, 0.56f, 0.26f, 0.44f, col, texId = fabricTex, specular = 0.25f)
+                        drawChamfer(modelMatrix, 0f, 0.18f, 0f, 0.56f, 0.26f, 0.44f, col, texId = fabricTex, specular = 0.25f)
                     }
                     l.kind == -8 -> {
-                        // Ground Tactical Backpack
                         val col = when (l.storedWeaponId) { 3 -> "#31362a"; 2 -> "#49543d"; else -> "#615b48" }
-                        drawBox(modelMatrix, 0f, 0.22f, 0f, 0.46f, 0.36f, 0.30f, col, texId = fabricTex)
+                        drawChamfer(modelMatrix, 0f, 0.22f, 0f, 0.46f, 0.36f, 0.30f, col, texId = fabricTex)
                     }
                     l.kind == -9 -> {
-                        // Optics Scope pickup
                         drawCylX(modelMatrix, 0f, 0.18f, 0f, 0.16f, 0.42f, "#1d2024")
-                        drawBox(modelMatrix, 0f, 0.18f, 0.22f, 0.14f, 0.14f, 0.05f, "#38c8ff", emissive = true)
+                        drawChamfer(modelMatrix, 0f, 0.18f, 0.22f, 0.14f, 0.14f, 0.05f, "#38c8ff", emissive = true)
                     }
                     l.kind == -10 -> {
-                        // Energy Drink / Painkiller cylinder
                         val col = if (l.storedWeaponId == 1) "#e88820" else "#2098e8"
                         Matrix.translateM(modelMatrix, 0, 0f, 0.18f, 0f)
                         Matrix.scaleM(modelMatrix, 0, 0.22f, 0.36f, 0.22f)
                         drawMesh(smoothCylMesh, modelMatrix, col, emissiveHex = "#102840", specular = 0.6f)
                     }
                     l.kind == -11 -> {
-                        // Attachment (Compensator / Extended Mag / Foregrip)
-                        drawBox(modelMatrix, 0f, 0.14f, 0f, 0.22f, 0.20f, 0.40f, "#2a3036", specular = 0.7f)
-                        drawBox(modelMatrix, 0f, 0.25f, 0f, 0.16f, 0.04f, 0.24f, "#ffb020", emissive = true)
+                        drawChamfer(modelMatrix, 0f, 0.14f, 0f, 0.22f, 0.20f, 0.40f, "#2a3036", texId = gunmetalTex, specular = 0.7f)
+                        drawChamfer(modelMatrix, 0f, 0.25f, 0f, 0.16f, 0.04f, 0.24f, "#ffb020", emissive = true)
                     }
                     l.kind == -12 -> {
-                        // Smoke Grenade canister
                         Matrix.translateM(modelMatrix, 0, 0f, 0.18f, 0f)
                         Matrix.scaleM(modelMatrix, 0, 0.20f, 0.34f, 0.20f)
-                        drawMesh(smoothCylMesh, modelMatrix, "#9aa6ae", specular = 0.4f)
+                        drawMesh(smoothCylMesh, modelMatrix, "#9aa6ae", texId = gunmetalTex, specular = 0.4f)
                     }
                     else -> {
-                        drawBox(modelMatrix, 0f, 0.16f, 0f, 0.65f, 0.32f, 0.42f, "#3b5a2a")
-                        drawBox(modelMatrix, 0f, 0.34f, 0f, 0.45f, 0.05f, 0.26f, "#e8c030")
+                        drawChamfer(modelMatrix, 0f, 0.16f, 0f, 0.65f, 0.32f, 0.42f, "#544028", texId = woodTex)
+                        drawChamfer(modelMatrix, 0f, 0.34f, 0f, 0.45f, 0.05f, 0.26f, "#e8c030", specular = 0.7f)
                     }
                 }
             }
 
-            // 8. Drop Airplane
+            // 8. Drop Airplane (C-130 Cargo Plane with turboprops)
             if (sim.player.inPlane) {
                 val planeSkin = GameCatalog.findSkin(cfg.planeSkinId)
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, sim.player.x, 120f, sim.player.z)
                 Matrix.rotateM(modelMatrix, 0, 90f, 0f, 1f, 0f)
-                drawPlane(modelMatrix, planeSkin?.colorA ?: "#cccccc", planeSkin?.colorB ?: "#bbbbbb")
+                drawPlane(modelMatrix, planeSkin?.colorA ?: "#7a8278", planeSkin?.colorB ?: "#4c544b", timeSec)
             }
 
             // 9. Player & Bots
@@ -971,7 +1010,7 @@ class GlWorldRenderer(
                 val filtered = if (keepFraction > 1 && raw.isNotEmpty()) {
                     raw.filterIndexed { i, _ -> i % keepFraction == 0 }
                 } else raw
-                grassChunkMeshes[idx] = MeshBuilder.batchedGrassChunk(filtered, mapIdx, 1.05f, 0.88f)
+                grassChunkMeshes[idx] = MeshBuilder.batchedGrassChunk(filtered, mapIdx, 1.12f, 0.92f)
             }
         }
     }
@@ -988,24 +1027,26 @@ class GlWorldRenderer(
     }
 
     private fun drawCar(base: FloatArray, colorHex: String) {
-        // Lower SUV chassis & fenders
-        drawBox(base, 0f, 0.62f, 0f, 2.05f, 0.52f, 4.1f, colorHex, specular = 0.45f)
-        // Hood & front bumper
-        drawBox(base, 0f, 0.72f, 1.35f, 1.92f, 0.38f, 1.35f, colorHex, specular = 0.45f)
-        drawBox(base, 0f, 0.48f, 2.08f, 1.98f, 0.2f, 0.16f, "#222426")
-        drawBox(base, 0f, 0.68f, 2.04f, 1.1f, 0.24f, 0.08f, "#181a1c")
-        // Headlights & Taillights
-        drawBox(base, -0.72f, 0.7f, 2.06f, 0.3f, 0.16f, 0.06f, "#fff3cc", emissive = true)
-        drawBox(base, 0.72f, 0.7f, 2.06f, 0.3f, 0.16f, 0.06f, "#fff3cc", emissive = true)
-        drawBox(base, -0.75f, 0.68f, -2.06f, 0.32f, 0.18f, 0.06f, "#ff2222", emissive = true)
-        drawBox(base, 0.75f, 0.68f, -2.06f, 0.32f, 0.18f, 0.06f, "#ff2222", emissive = true)
-        // Cabin frame & tinted glass
-        drawBox(base, 0f, 1.18f, -0.35f, 1.76f, 0.62f, 2.25f, "#7ab4d8", specular = 0.75f)
-        drawBox(base, 0f, 1.52f, -0.35f, 1.82f, 0.09f, 2.32f, colorHex, specular = 0.4f)
-        // Spare tire mounted on tailgate
-        drawCylAxisX(base, 0f, 0.92f, -2.14f, 0.72f, 0.24f, "#191b1c")
-        // 4 Cylindrical Wheels with rims
-        val wheels = arrayOf(-1.02f to 1.35f, 1.02f to 1.35f, -1.02f to -1.35f, 1.02f to -1.35f)
+        // Armored military UAZ tactical SUV with beveled hood, sloped windshield, grille & roof rack
+        drawChamfer(base, 0f, 0.64f, -0.15f, 2.06f, 0.56f, 3.85f, colorHex, texId = suvMetalTex, specular = 0.48f)
+        drawChamfer(base, 0f, 0.76f, 1.42f, 1.90f, 0.36f, 1.28f, colorHex, texId = suvMetalTex, specular = 0.52f)
+        // Heavy steel front bullbar & ventilated radiator grille
+        drawChamfer(base, 0f, 0.46f, 2.08f, 2.02f, 0.22f, 0.18f, "#1e2022", texId = gunmetalTex, specular = 0.5f)
+        drawChamfer(base, 0f, 0.72f, 2.07f, 1.15f, 0.28f, 0.08f, "#16181a", texId = gunmetalTex)
+        drawChamfer(base, -0.74f, 0.72f, 2.08f, 0.26f, 0.18f, 0.06f, "#fff3cc", emissive = true)
+        drawChamfer(base, 0.74f, 0.72f, 2.08f, 0.26f, 0.18f, 0.06f, "#fff3cc", emissive = true)
+        drawChamfer(base, -0.76f, 0.68f, -2.08f, 0.32f, 0.18f, 0.06f, "#ff2222", emissive = true)
+        drawChamfer(base, 0.76f, 0.68f, -2.08f, 0.32f, 0.18f, 0.06f, "#ff2222", emissive = true)
+        // Sloped windshield + armored roof cabin + side mirrors + roof rack
+        drawChamferRot(base, 0f, 1.16f, 0.72f, 1.66f, 0.56f, 0.09f, "#6498b8", -32f, 0f, specular = 0.85f)
+        drawChamfer(base, 0f, 1.18f, -0.46f, 1.76f, 0.62f, 2.15f, "#54829c", specular = 0.78f)
+        drawChamfer(base, 0f, 1.54f, -0.45f, 1.84f, 0.10f, 2.28f, colorHex, texId = suvMetalTex, specular = 0.45f)
+        drawChamfer(base, -0.96f, 1.02f, 0.75f, 0.14f, 0.10f, 0.08f, "#222426")
+        drawChamfer(base, 0.96f, 1.02f, 0.75f, 0.14f, 0.10f, 0.08f, "#222426")
+        drawChamfer(base, 0f, 1.63f, -0.45f, 1.56f, 0.06f, 1.90f, "#2a2d30", texId = gunmetalTex)
+        // Spare tire & rear bumper
+        drawCylAxisX(base, 0f, 0.92f, -2.14f, 0.74f, 0.24f, "#191b1c")
+        val wheels = arrayOf(-1.04f to 1.38f, 1.04f to 1.38f, -1.04f to -1.38f, 1.04f to -1.38f)
         for ((wx, wz) in wheels) {
             drawWheel(base, wx, 0.36f, wz)
         }
@@ -1015,16 +1056,16 @@ class GlWorldRenderer(
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, x, y, z)
         Matrix.rotateM(tmpLocal, 0, 90f, 0f, 0f, 1f)
-        Matrix.scaleM(tmpLocal, 0, 0.72f, 0.28f, 0.72f)
+        Matrix.scaleM(tmpLocal, 0, 0.74f, 0.30f, 0.74f)
         Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
-        drawMesh(smoothCylMesh, childMatrix, "#181a1b", specular = 0.15f)
+        drawMesh(smoothCylMesh, childMatrix, "#181a1b", texId = gunmetalTex, specular = 0.18f)
 
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, x, y, z)
         Matrix.rotateM(tmpLocal, 0, 90f, 0f, 0f, 1f)
-        Matrix.scaleM(tmpLocal, 0, 0.38f, 0.3f, 0.38f)
+        Matrix.scaleM(tmpLocal, 0, 0.40f, 0.32f, 0.40f)
         Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
-        drawMesh(smoothCylMesh, childMatrix, "#9aa0a6", specular = 0.7f)
+        drawMesh(smoothCylMesh, childMatrix, "#9aa0a6", texId = gunmetalTex, specular = 0.75f)
     }
 
     private fun drawCylAxisX(parent: FloatArray, x: Float, y: Float, z: Float, diameter: Float, thickness: Float, colorHex: String) {
@@ -1033,14 +1074,14 @@ class GlWorldRenderer(
         Matrix.rotateM(tmpLocal, 0, 90f, 1f, 0f, 0f)
         Matrix.scaleM(tmpLocal, 0, diameter, thickness, diameter)
         Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
-        drawMesh(smoothCylMesh, childMatrix, colorHex)
+        drawMesh(smoothCylMesh, childMatrix, colorHex, texId = gunmetalTex, specular = 0.55f)
     }
 
     private fun drawSupplyDrop(base: FloatArray, withParachute: Boolean, timeSec: Float) {
-        drawBox(base, 0f, 0.55f, 0f, 1.3f, 1.1f, 1.3f, "#c83228", texId = fabricTex)
-        drawBox(base, 0f, 1.14f, 0f, 1.38f, 0.14f, 1.38f, "#2255aa")
-        drawBox(base, 0f, 0.55f, 0.66f, 0.9f, 0.7f, 0.06f, "#2255aa")
-        drawBox(base, 0f, 1.24f, 0f, 0.45f, 0.08f, 0.45f, "#ffd24a", emissive = true)
+        drawChamfer(base, 0f, 0.55f, 0f, 1.32f, 1.12f, 1.32f, "#c83228", texId = fabricTex, specular = 0.18f)
+        drawChamfer(base, 0f, 1.14f, 0f, 1.40f, 0.16f, 1.40f, "#2255aa", texId = suvMetalTex, specular = 0.38f)
+        drawChamfer(base, 0f, 0.55f, 0.67f, 0.92f, 0.72f, 0.07f, "#2255aa", texId = suvMetalTex)
+        drawChamfer(base, 0f, 1.24f, 0f, 0.45f, 0.08f, 0.45f, "#ffd24a", emissive = true)
         if (withParachute) {
             Matrix.setIdentityM(childMatrix, 0)
             Matrix.multiplyMM(childMatrix, 0, base, 0, translationMatrix(0f, 4.4f, 0f), 0)
@@ -1050,39 +1091,40 @@ class GlWorldRenderer(
     }
 
     private fun drawDeathCrate(base: FloatArray, timeSec: Float) {
-        // PUBG wooden & armored tactical loot crate of an eliminated combatant
-        drawBox(base, 0f, 0.25f, 0f, 0.92f, 0.46f, 0.64f, "#544028", texId = barkTex, specular = 0.18f)
-        drawBox(base, 0f, 0.50f, 0f, 0.98f, 0.10f, 0.70f, "#3b4732", texId = containerTex, specular = 0.30f)
-        // Brass latches & glow emblem
-        drawBox(base, -0.28f, 0.48f, 0.34f, 0.12f, 0.14f, 0.04f, "#e2b842", specular = 0.8f)
-        drawBox(base, 0.28f, 0.48f, 0.34f, 0.12f, 0.14f, 0.04f, "#e2b842", specular = 0.8f)
+        drawChamfer(base, 0f, 0.25f, 0f, 0.92f, 0.46f, 0.64f, "#a8825a", texId = woodTex, specular = 0.22f)
+        drawChamfer(base, 0f, 0.50f, 0f, 0.98f, 0.11f, 0.70f, "#435238", texId = suvMetalTex, specular = 0.35f)
+        drawChamfer(base, -0.28f, 0.48f, 0.35f, 0.12f, 0.14f, 0.04f, "#e2b842", specular = 0.8f)
+        drawChamfer(base, 0.28f, 0.48f, 0.35f, 0.12f, 0.14f, 0.04f, "#e2b842", specular = 0.8f)
         val glowPulse = if (sin(timeSec * 5f) > 0f) "#52ff8a" else "#2acc64"
-        drawBox(base, 0f, 0.57f, 0f, 0.26f, 0.05f, 0.26f, glowPulse, emissive = true)
+        drawChamfer(base, 0f, 0.57f, 0f, 0.26f, 0.05f, 0.26f, glowPulse, emissive = true)
     }
 
     private fun drawVendingMachine(base: FloatArray, timeSec: Float) {
-        // Heavy tactical military supply kiosk
-        drawBox(base, 0f, 1.15f, 0f, 1.38f, 2.30f, 0.94f, "#2a342c", texId = containerTex, specular = 0.42f)
-        // Amber gold top header sign
-        drawBox(base, 0f, 2.18f, 0.49f, 1.24f, 0.26f, 0.06f, "#ffb020", emissive = true)
-        // Illuminated cyan glass display bay & mini gear shelves
-        drawBox(base, 0f, 1.35f, 0.48f, 1.06f, 1.18f, 0.05f, "#18c8ff", emissive = true, specular = 0.9f)
-        drawBox(base, 0f, 1.62f, 0.51f, 0.84f, 0.08f, 0.04f, "#16201a")
-        drawBox(base, 0f, 1.22f, 0.51f, 0.84f, 0.08f, 0.04f, "#16201a")
-        // Mini gun & medkit silhouettes inside bay
-        drawBox(base, -0.18f, 1.74f, 0.51f, 0.38f, 0.10f, 0.04f, "#ffd24a", emissive = true)
-        drawBox(base, 0.24f, 1.34f, 0.51f, 0.22f, 0.16f, 0.04f, "#ff3b3b", emissive = true)
-        // Dispense chute at base
-        drawBox(base, 0f, 0.38f, 0.49f, 0.92f, 0.36f, 0.08f, "#141816")
-        // Top beacon light
+        drawChamfer(base, 0f, 1.15f, 0f, 1.38f, 2.30f, 0.94f, "#2a342c", texId = containerTex, specular = 0.42f)
+        drawChamfer(base, 0f, 2.18f, 0.49f, 1.24f, 0.26f, 0.06f, "#ffb020", emissive = true)
+        drawChamfer(base, 0f, 1.35f, 0.48f, 1.06f, 1.18f, 0.05f, "#18c8ff", emissive = true, specular = 0.9f)
+        drawChamfer(base, 0f, 1.62f, 0.51f, 0.84f, 0.08f, 0.04f, "#16201a")
+        drawChamfer(base, 0f, 1.22f, 0.51f, 0.84f, 0.08f, 0.04f, "#16201a")
+        drawChamfer(base, -0.18f, 1.74f, 0.51f, 0.38f, 0.10f, 0.04f, "#ffd24a", emissive = true)
+        drawChamfer(base, 0.24f, 1.34f, 0.51f, 0.22f, 0.16f, 0.04f, "#ff3b3b", emissive = true)
+        drawChamfer(base, 0f, 0.38f, 0.49f, 0.92f, 0.36f, 0.08f, "#141816")
         val beaconCol = if (sin(timeSec * 4.5f) > 0f) "#38f2ff" else "#ffb020"
-        drawBox(base, 0f, 2.40f, 0f, 0.30f, 0.18f, 0.30f, beaconCol, emissive = true)
+        drawChamfer(base, 0f, 2.40f, 0f, 0.30f, 0.18f, 0.30f, beaconCol, emissive = true)
     }
 
-    private fun drawPlane(base: FloatArray, colA: String, colB: String) {
-        drawBox(base, 0f, 0f, 0f, 3f, 2f, 12f, colA, specular = 0.45f)
-        drawBox(base, 0f, 0f, 0f, 14f, 0.3f, 3f, colB, specular = 0.45f)
-        drawBox(base, 0f, 1.6f, -5f, 0.3f, 2.4f, 2.2f, colB, specular = 0.45f)
+    private fun drawPlane(base: FloatArray, colA: String, colB: String, timeSec: Float = 0f) {
+        // C-130 Hercules Cylindrical Cargo Fuselage, Cockpit Glass, High Wings & 4 Spinning Turboprops
+        drawCylAxisX(base, 0f, 0f, 0f, 2.65f, 11.8f, colA)
+        drawChamfer(base, 0f, 0.38f, 5.45f, 1.65f, 0.72f, 1.35f, "#5a8eb0", specular = 0.85f)
+        drawChamfer(base, 0f, 0.65f, 0.4f, 15.6f, 0.32f, 2.85f, colB, texId = suvMetalTex, specular = 0.45f)
+        drawChamfer(base, 0f, 1.95f, -5.0f, 0.32f, 2.85f, 2.15f, colB, texId = suvMetalTex, specular = 0.45f)
+        drawChamfer(base, 0f, 0.55f, -5.1f, 5.2f, 0.24f, 1.45f, colB, texId = suvMetalTex, specular = 0.45f)
+        val spin = (timeSec * 960f) % 360f
+        for (px in floatArrayOf(-4.8f, -2.5f, 2.5f, 4.8f)) {
+            drawCylAxisX(base, px, 0.42f, 1.55f, 0.68f, 2.1f, "#2c3236")
+            drawBoxRot(base, px, 0.42f, 2.65f, 1.75f, 0.12f, 0.06f, "#181a1c", 0f, spin)
+            drawBoxRot(base, px, 0.42f, 2.65f, 0.12f, 1.75f, 0.06f, "#181a1c", 0f, spin)
+        }
     }
 
     private fun drawFirstPersonViewmodel(
@@ -1146,9 +1188,19 @@ class GlWorldRenderer(
             }
         }
 
-        // Gloved right hand & natural human forearm + left support hand
-        drawBox(vm, 0.04f, -0.14f, -0.18f, 0.085f, 0.085f, 0.28f, "#ffffff", texId = skinTex, specular = 0.16f)
-        drawBox(vm, -0.11f, -0.11f, 0.14f, 0.08f, 0.08f, 0.26f, "#ffffff", texId = skinTex, specular = 0.16f)
+        // Organic cylindrical human forearms angled smoothly toward rifle grip & handguard
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0.05f, -0.14f, -0.14f)
+        Matrix.rotateM(tmpLocal, 0, 82f, 1f, 0f, 0f)
+        Matrix.multiplyMM(childMatrix, 0, vm, 0, tmpLocal, 0)
+        drawMesh(armForeMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.16f)
+
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, -0.09f, -0.11f, 0.12f)
+        Matrix.rotateM(tmpLocal, 0, 74f, 1f, 0f, 0f)
+        Matrix.rotateM(tmpLocal, 0, -18f, 0f, 0f, 1f)
+        Matrix.multiplyMM(childMatrix, 0, vm, 0, tmpLocal, 0)
+        drawMesh(armForeMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.16f)
         drawDetailedGunAtLocal(vm, weaponId, weaponSkin, kick, timeSec, muzzleFlash)
     }
 
@@ -1267,12 +1319,19 @@ class GlWorldRenderer(
         }
         Matrix.multiplyMM(torsoMat, 0, pelvisMat, 0, childMatrix, 0)
 
-        // Anatomical Shirt Chest (with realistic shoulders & subtle breathing expansion)
+        // Anatomical Shirt Chest (with sculpted shoulders & subtle breathing expansion)
         Matrix.setIdentityM(tmpChestLocal, 0)
         Matrix.translateM(tmpChestLocal, 0, 0f, 0.25f, 0f)
-        Matrix.scaleM(tmpChestLocal, 0, 1.18f + breath * 0.012f, 1f, 0.74f + breath * 0.015f)
+        Matrix.scaleM(tmpChestLocal, 0, 1.04f + breath * 0.012f, 1f, 0.96f + breath * 0.015f)
         Matrix.multiplyMM(childMatrix, 0, torsoMat, 0, tmpChestLocal, 0)
         drawMesh(torsoMesh, childMatrix, colorA, texId = fabricTex, specular = 0.10f)
+
+        // Tactical shirt collar around neck base
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, 0.505f, 0.005f)
+        Matrix.scaleM(tmpLocal, 0, 0.155f, 0.055f, 0.155f)
+        Matrix.multiplyMM(childMatrix, 0, torsoMat, 0, tmpLocal, 0)
+        drawMesh(smoothCylMesh, childMatrix, colorB, texId = fabricTex, specular = 0.12f)
 
         // Dynamic Tactical Vest (Lv.0 none, Lv.1 Police Vest, Lv.2 Kevlar Rig, Lv.3 Heavy Spetsnaz Armor)
         if (vestLevel > 0) {
@@ -1287,16 +1346,16 @@ class GlWorldRenderer(
             Matrix.scaleM(tmpVestLocal, 0, 0.42f * vScale, 0.37f, 0.29f * vScale)
             Matrix.multiplyMM(childMatrix, 0, torsoMat, 0, tmpVestLocal, 0)
             drawMesh(smoothCylMesh, childMatrix, vestCol, texId = fabricTex, specular = 0.22f)
-            drawBox(torsoMat, -0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
-            drawBox(torsoMat, 0.0f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
-            drawBox(torsoMat, 0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.045f, "#1e221b")
+            drawChamfer(torsoMat, -0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#1e221b", texId = fabricTex)
+            drawChamfer(torsoMat, 0.0f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#1e221b", texId = fabricTex)
+            drawChamfer(torsoMat, 0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#1e221b", texId = fabricTex)
             if (vestLevel >= 2) {
-                drawBox(torsoMat, -0.155f, 0.41f, 0.14f, 0.05f, 0.085f, 0.032f, "#1a1d1f")
-                drawBox(torsoMat, -0.165f, 0.50f, 0.14f, 0.012f, 0.11f, 0.012f, "#111315")
+                drawChamfer(torsoMat, -0.155f, 0.41f, 0.14f, 0.05f, 0.085f, 0.032f, "#1a1d1f", texId = gunmetalTex)
+                drawChamfer(torsoMat, -0.165f, 0.50f, 0.14f, 0.012f, 0.11f, 0.012f, "#111315")
             }
             if (vestLevel >= 3) {
-                drawBox(torsoMat, -0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22")
-                drawBox(torsoMat, 0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22")
+                drawChamfer(torsoMat, -0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22", texId = gunmetalTex)
+                drawChamfer(torsoMat, 0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22", texId = gunmetalTex)
             }
         }
 
@@ -1307,13 +1366,13 @@ class GlWorldRenderer(
             val packW = when (packLv) { 3 -> 0.36f; 2 -> 0.31f; else -> 0.25f }
             val packH = when (packLv) { 3 -> 0.45f; 2 -> 0.38f; else -> 0.30f }
             val packCol = if (decorations.contains("pack")) colorB else when (packLv) { 3 -> "#2f352a"; 2 -> "#454e3c"; else -> "#615b48" }
-            drawBox(torsoMat, 0f, 0.28f, -0.20f, packW, packH, 0.18f, packCol, texId = fabricTex)
+            drawChamfer(torsoMat, 0f, 0.28f, -0.20f, packW, packH, 0.18f, packCol, texId = fabricTex)
             if (packLv >= 2) {
-                drawBox(torsoMat, 0f, 0.48f, -0.20f, packW * 0.85f, 0.09f, 0.14f, "#262a21")
+                drawChamfer(torsoMat, 0f, 0.48f, -0.20f, packW * 0.85f, 0.09f, 0.14f, "#262a21", texId = fabricTex)
             }
         }
 
-        // Neck + Smooth Realistic Human Head (512px Face UV + Skin Texture) + Dynamic Helmet Lv.1-3
+        // Neck + Photorealistic Human Head (Real Portrait Face UV + Skin Texture) + Open-Face Tactical Helmet
         val headAnchor = tmpHead
         Matrix.setIdentityM(childMatrix, 0)
         Matrix.translateM(childMatrix, 0, 0f, 0.53f, 0.01f)
@@ -1330,54 +1389,50 @@ class GlWorldRenderer(
 
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, 0f, 0.04f, 0f)
-        Matrix.scaleM(tmpLocal, 0, 0.11f, 0.115f, 0.11f)
+        Matrix.scaleM(tmpLocal, 0, 0.105f, 0.115f, 0.105f)
         Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
-        drawMesh(smoothCylMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.16f)
+        drawMesh(smoothCylMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.12f)
 
         Matrix.setIdentityM(tmpSkullLocal, 0)
         Matrix.translateM(tmpSkullLocal, 0, 0f, 0.19f, 0.01f)
-        Matrix.scaleM(tmpSkullLocal, 0, 0.90f, 1.08f, 0.98f)
         Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpSkullLocal, 0)
-        drawMesh(headMesh, childMatrix, "#ffffff", texId = faceTex, specular = 0.22f)
+        drawMesh(headMesh, childMatrix, "#ffffff", texId = faceTex, specular = 0.14f)
 
-        for (earSide in floatArrayOf(-0.13f, 0.13f)) {
+        for (earSide in floatArrayOf(-0.124f, 0.124f)) {
             Matrix.setIdentityM(tmpLocal, 0)
-            Matrix.translateM(tmpLocal, 0, earSide, 0.185f, 0f)
-            Matrix.scaleM(tmpLocal, 0, 0.016f, 0.038f, 0.026f)
+            Matrix.translateM(tmpLocal, 0, earSide, 0.185f, -0.005f)
+            Matrix.scaleM(tmpLocal, 0, 0.016f, 0.036f, 0.024f)
             Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
-            drawMesh(sphereMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.14f)
+            drawMesh(sphereMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.12f)
         }
 
-        // Dynamic Helmet Lv.1 - Lv.3 (or tactical hair/cap if Lv.0)
+        // Dynamic Helmet Lv.1 - Lv.3 seated high enough so the real human face/eyes stay clearly visible
         val hasHeadOverride = decorations.contains("hat") || decorations.contains("crown")
         if (!hasHeadOverride && helmetLevel > 0) {
             val hCol = when (helmetLevel) {
-                3 -> "#24272b"
+                3 -> "#2c3034"
                 2 -> colorB
                 else -> "#545d63"
             }
             Matrix.setIdentityM(tmpLocal, 0)
-            Matrix.translateM(tmpLocal, 0, 0f, 0.215f, -0.005f)
-            Matrix.scaleM(tmpLocal, 0, 0.97f, 0.95f, 1.04f)
+            Matrix.translateM(tmpLocal, 0, 0f, 0.238f, -0.012f)
+            Matrix.scaleM(tmpLocal, 0, 0.96f, 0.94f, 1.05f)
             Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
-            drawMesh(helmetDomeMesh, childMatrix, hCol, texId = fabricTex, specular = 0.42f)
+            drawMesh(helmetDomeMesh, childMatrix, hCol, texId = fabricTex, specular = 0.36f)
 
-            drawBox(headAnchor, -0.148f, 0.19f, -0.01f, 0.032f, 0.095f, 0.12f, "#232824", specular = 0.35f)
-            drawBox(headAnchor, 0.148f, 0.19f, -0.01f, 0.032f, 0.095f, 0.12f, "#232824", specular = 0.35f)
+            // Tactical comms headset earmuffs + boom mic
+            drawChamfer(headAnchor, -0.144f, 0.195f, -0.01f, 0.032f, 0.092f, 0.115f, "#232824", texId = gunmetalTex, specular = 0.4f)
+            drawChamfer(headAnchor, 0.144f, 0.195f, -0.01f, 0.032f, 0.092f, 0.115f, "#232824", texId = gunmetalTex, specular = 0.4f)
             if (helmetLevel >= 3) {
-                // Iconic Lv.3 Spetsnaz armored faceplate & slit visor
-                drawBox(headAnchor, 0f, 0.19f, 0.145f, 0.24f, 0.16f, 0.045f, "#1e2126", specular = 0.55f)
-                drawBox(headAnchor, 0f, 0.215f, 0.168f, 0.17f, 0.032f, 0.02f, "#101418", specular = 0.85f)
+                // Iconic PUBG Lv.3 Spetsnaz Helmet Brow & Jaw Shield with clear eye window
+                drawChamfer(headAnchor, 0f, 0.275f, 0.155f, 0.24f, 0.055f, 0.05f, "#23272c", texId = gunmetalTex, specular = 0.6f)
+                drawChamfer(headAnchor, -0.115f, 0.205f, 0.145f, 0.04f, 0.12f, 0.05f, "#23272c", texId = gunmetalTex, specular = 0.6f)
+                drawChamfer(headAnchor, 0.115f, 0.205f, 0.145f, 0.04f, 0.12f, 0.05f, "#23272c", texId = gunmetalTex, specular = 0.6f)
+                drawChamfer(headAnchor, 0f, 0.125f, 0.145f, 0.22f, 0.055f, 0.045f, "#23272c", texId = gunmetalTex, specular = 0.6f)
             } else if (!decorations.contains("visor")) {
-                drawBox(headAnchor, 0f, 0.255f, 0.14f, 0.22f, 0.05f, 0.045f, "#181c1e", specular = 0.72f)
+                // Helmet-mounted tactical NVG / rail bracket cleanly above eyes
+                drawChamfer(headAnchor, 0f, 0.312f, 0.135f, 0.15f, 0.042f, 0.045f, "#181c1e", texId = gunmetalTex, specular = 0.68f)
             }
-        } else if (!hasHeadOverride) {
-            // Short natural dark hair cap when helmetLevel == 0
-            Matrix.setIdentityM(tmpLocal, 0)
-            Matrix.translateM(tmpLocal, 0, 0f, 0.225f, -0.01f)
-            Matrix.scaleM(tmpLocal, 0, 0.87f, 0.72f, 0.92f)
-            Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
-            drawMesh(helmetDomeMesh, childMatrix, "#26211c", specular = 0.12f)
         }
 
         // Articulated Arms + Weapon
@@ -1508,25 +1563,24 @@ class GlWorldRenderer(
         Matrix.rotateM(childMatrix, 0, kneeBendDeg, 1f, 0f, 0f)
         Matrix.multiplyMM(kneeMat, 0, hipMat, 0, childMatrix, 0)
 
-        drawBox(kneeMat, 0f, 0.0f, 0.07f, 0.13f, 0.12f, 0.05f, "#1c201b")
+        drawChamfer(kneeMat, 0f, 0.0f, 0.07f, 0.13f, 0.12f, 0.05f, "#1c201b", texId = gunmetalTex, specular = 0.3f)
 
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, 0f, -0.21f, 0f)
         Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, tmpLocal, 0)
         drawMesh(shinMesh, childMatrix, pantsHex, texId = fabricTex)
 
+        // Sculpted tactical leather/Cordura combat boot (ankle cuff + contoured boot shell)
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, 0f, -0.37f, 0f)
         Matrix.scaleM(tmpLocal, 0, 0.118f, 0.14f, 0.125f)
         Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, tmpLocal, 0)
-        drawMesh(smoothCylMesh, childMatrix, "#1e1c19", specular = 0.24f)
+        drawMesh(smoothCylMesh, childMatrix, "#1e1c19", texId = fabricTex, specular = 0.28f)
 
         Matrix.setIdentityM(tmpLocal, 0)
-        Matrix.translateM(tmpLocal, 0, 0f, -0.43f, 0.055f)
-        Matrix.scaleM(tmpLocal, 0, 0.068f, 0.045f, 0.125f)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.435f, 0.035f)
         Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, tmpLocal, 0)
-        drawMesh(sphereMesh, childMatrix, "#1a1816", specular = 0.28f)
-        drawBox(kneeMat, 0f, -0.47f, 0.055f, 0.135f, 0.028f, 0.24f, "#0d0d0c")
+        drawMesh(bootMesh, childMatrix, "#181614", texId = fabricTex, specular = 0.26f)
     }
 
     private fun drawArm(
@@ -1563,7 +1617,14 @@ class GlWorldRenderer(
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, 0f, -0.13f, 0f)
         Matrix.multiplyMM(childMatrix, 0, elMat, 0, tmpLocal, 0)
-        drawMesh(armForeMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.16f)
+        drawMesh(armForeMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.14f)
+
+        // Rolled tactical sleeve cuff & tactical half-finger glove
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, 0f, -0.02f, 0f)
+        Matrix.scaleM(tmpLocal, 0, 0.124f, 0.042f, 0.124f)
+        Matrix.multiplyMM(childMatrix, 0, elMat, 0, tmpLocal, 0)
+        drawMesh(smoothCylMesh, childMatrix, sleeveHex, texId = fabricTex, specular = 0.12f)
 
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, 0f, -0.28f, 0.01f)
@@ -1586,7 +1647,7 @@ class GlWorldRenderer(
 
         val hasPat = skin?.pattern != null
         val glow = skin?.decorations?.contains("glow") == true
-        val texId = if (hasPat) (skinTextures[skin?.id] ?: whiteTex) else whiteTex
+        val receiverTex = if (hasPat) (skinTextures[skin?.id] ?: gunmetalTex) else gunmetalTex
         val bodyCol = if (hasPat) "#ffffff" else (skin?.colorA ?: GameCatalog.WEAPONS[weaponId].colorHex)
         val emissiveCol = when {
             hasPat && glow -> skin?.colorC ?: "#ffffff"
@@ -1594,38 +1655,52 @@ class GlWorldRenderer(
             else -> "#000000"
         }
 
-        drawBox(gunMat, 0f, 0f, 0f, 0.09f, 0.13f, L, bodyCol, emissive = glow, customEmissive = emissiveCol, texId = texId, uvOffsetX = if (hasPat) timeSec * 0.15f else 0f, specular = 0.65f)
+        // Milled beveled gunmetal upper/lower receiver + top Picatinny rail spine + charging bolt
+        drawChamfer(gunMat, 0f, 0f, 0f, 0.092f, 0.128f, L, bodyCol, emissive = glow, customEmissive = emissiveCol, texId = receiverTex, uvOffsetX = if (hasPat) timeSec * 0.15f else 0f, specular = 0.72f)
+        drawChamfer(gunMat, 0f, 0.068f, 0.01f, 0.044f, 0.018f, L * 0.92f, "#222529", texId = gunmetalTex, specular = 0.65f)
+        drawChamfer(gunMat, 0.054f, 0.025f, 0.02f, 0.026f, 0.022f, 0.055f, "#54585c", texId = gunmetalTex, specular = 0.85f)
 
         val b2 = if (hasPat) (skin?.colorB ?: "#222222") else "#26282a"
         val c2 = if (hasPat) (skin?.colorC ?: "#ffffff") else "#464a4e"
-        val wd = if (spec.wood && !hasPat) "#6b4a2a" else b2
+        val useWood = spec.wood && !hasPat
+        val wd = if (useWood) "#d8b898" else b2
+        val wdTex = if (useWood) woodTex else gunmetalTex
 
-        if (spec.stockType == "f") drawBoxRot(gunMat, 0f, -0.03f, -f - 0.16f, 0.09f, 0.15f, 0.32f, wd, 5.7f, 0f)
-        else if (spec.stockType == "s") {
+        // Sculpted Rifle Buttstock / Wire Stock / Bullpup Buttpad
+        if (spec.stockType == "f") {
+            Matrix.setIdentityM(tmpLocal, 0)
+            Matrix.translateM(tmpLocal, 0, 0f, -0.02f, -f - 0.15f)
+            Matrix.multiplyMM(childMatrix, 0, gunMat, 0, tmpLocal, 0)
+            drawMesh(stockMesh, childMatrix, wd, texId = wdTex, specular = if (useWood) 0.28f else 0.45f)
+        } else if (spec.stockType == "s") {
             drawCylX(gunMat, 0f, 0.01f, -f - 0.15f, 0.05f, 0.3f, c2)
-            drawBox(gunMat, 0f, -0.02f, -f - 0.3f, 0.08f, 0.1f, 0.12f, b2)
+            drawChamfer(gunMat, 0f, -0.02f, -f - 0.3f, 0.075f, 0.12f, 0.11f, b2, texId = gunmetalTex, specular = 0.5f)
         } else if (spec.stockType == "b") {
-            drawBox(gunMat, 0f, -0.01f, -f - 0.1f, 0.09f, 0.14f, 0.2f, b2)
+            drawChamfer(gunMat, 0f, -0.01f, -f - 0.1f, 0.09f, 0.14f, 0.2f, b2, texId = gunmetalTex, specular = 0.4f)
         }
-        drawBoxRot(gunMat, 0f, -0.14f, -f * 0.4f, 0.065f, 0.19f, 0.085f, b2, 14.3f, 0f)
+        // Ergonomic angled pistol grip + trigger guard
+        drawChamferRot(gunMat, 0f, -0.135f, -f * 0.4f, 0.062f, 0.185f, 0.082f, wd, 16f, 0f, texId = wdTex)
+        drawChamfer(gunMat, 0f, -0.09f, -f * 0.16f, 0.025f, 0.055f, 0.075f, "#1d2023", texId = gunmetalTex, specular = 0.6f)
+        // Sculpted octagonal handguard + foregrip
         if (spec.handguardLen > 0f) {
-            drawBox(gunMat, 0f, 0f, f + spec.handguardLen * 0.5f, 0.085f, 0.095f, spec.handguardLen, wd)
+            drawChamfer(gunMat, 0f, 0.002f, f + spec.handguardLen * 0.5f, 0.086f, 0.094f, spec.handguardLen, wd, texId = wdTex, specular = if (useWood) 0.28f else 0.55f)
         }
 
         val bz = f + spec.handguardLen + spec.barrelLen * 0.5f
         val muzzleZ = f + spec.handguardLen + spec.barrelLen
         if (spec.doubleBarrel) {
-            drawBox(gunMat, -0.03f, 0.02f, bz, 0.04f, 0.04f, spec.barrelLen, c2, specular = 0.7f)
-            drawBox(gunMat, 0.03f, 0.02f, bz, 0.04f, 0.04f, spec.barrelLen, c2, specular = 0.7f)
+            drawCylX(gunMat, -0.024f, 0.018f, bz, 0.042f, spec.barrelLen, c2)
+            drawCylX(gunMat, 0.024f, 0.018f, bz, 0.042f, spec.barrelLen, c2)
         } else if (spec.suppressed) {
             drawCylX(gunMat, 0f, 0f, bz, 0.085f, spec.barrelLen + 0.2f, "#202224")
+            drawCylX(gunMat, 0f, 0f, muzzleZ + 0.08f, 0.092f, 0.06f, "#303438")
         } else if (spec.barrelLen > 0f) {
-            val d = if (spec.thickBarrel) 0.075f else 0.042f
+            val d = if (spec.thickBarrel) 0.075f else 0.044f
             drawCylX(gunMat, 0f, 0f, bz, d, spec.barrelLen, c2)
+            drawCylX(gunMat, 0f, 0f, muzzleZ - 0.02f, d * 1.38f, 0.08f, "#23262a")
         }
         if (spec.revolver) drawCylX(gunMat, 0f, 0.02f, 0f, 0.13f, 0.09f, b2)
 
-        // Dynamic Multi-Plane Star Muzzle Flash Burst when firing
         if (muzzleFlash) {
             if (spec.suppressed) {
                 drawBox(gunMat, 0f, 0f, muzzleZ + 0.14f, 0.08f, 0.08f, 0.14f, "#ffaa33", emissive = true)
@@ -1639,9 +1714,9 @@ class GlWorldRenderer(
 
         val mz = if (spec.stockType == "b") -f * 0.2f else 0.02f
         when (spec.magType) {
-            "s" -> drawBox(gunMat, 0f, -0.18f, mz + 0.04f, 0.065f, 0.23f, 0.075f, b2)
-            "c" -> drawBoxRot(gunMat, 0f, -0.19f, mz + 0.08f, 0.065f, 0.25f, 0.075f, b2, 20f, 0f)
-            "x" -> drawBox(gunMat, 0f, -0.16f, mz, 0.15f, 0.19f, 0.15f, b2)
+            "s" -> drawChamfer(gunMat, 0f, -0.18f, mz + 0.04f, 0.062f, 0.23f, 0.074f, b2, texId = gunmetalTex, specular = 0.55f)
+            "c" -> drawChamferRot(gunMat, 0f, -0.19f, mz + 0.08f, 0.062f, 0.25f, 0.074f, b2, 20f, 0f, texId = gunmetalTex)
+            "x" -> drawChamfer(gunMat, 0f, -0.16f, mz, 0.15f, 0.19f, 0.15f, b2, texId = gunmetalTex, specular = 0.55f)
             "d" -> drawCylX(gunMat, 0f, -0.16f, mz, 0.23f, 0.065f, b2)
             "h" -> drawCylX(gunMat, 0f, -0.1f, f + 0.15f, 0.085f, 0.38f, b2)
             "p" -> drawCylX(gunMat, 0f, 0.11f, 0f, 0.28f, 0.06f, b2)
@@ -1649,29 +1724,32 @@ class GlWorldRenderer(
 
         when (spec.scopeType) {
             "r" -> {
-                drawBox(gunMat, 0f, 0.095f, 0f, 0.05f, 0.06f, 0.1f, "#111111")
-                drawBox(gunMat, 0f, 0.115f, 0.06f, 0.026f, 0.026f, 0.02f, "#33ff66", emissive = true)
+                drawChamfer(gunMat, 0f, 0.105f, 0f, 0.054f, 0.064f, 0.11f, "#181a1d", texId = gunmetalTex, specular = 0.7f)
+                drawBox(gunMat, 0f, 0.118f, 0.058f, 0.024f, 0.024f, 0.015f, "#33ff66", emissive = true)
             }
             "s" -> {
-                drawCylX(gunMat, 0f, 0.115f, 0f, 0.068f, 0.32f, "#181a1c")
-                drawCylX(gunMat, 0f, 0.115f, 0.17f, 0.085f, 0.045f, "#33aaff", emissive = true)
+                drawCylX(gunMat, 0f, 0.12f, 0f, 0.068f, 0.34f, "#181a1c")
+                drawCylX(gunMat, 0f, 0.12f, 0.18f, 0.088f, 0.05f, "#33aaff", emissive = true)
+                drawChamfer(gunMat, 0f, 0.085f, -0.07f, 0.056f, 0.04f, 0.035f, "#222528", texId = gunmetalTex)
+                drawChamfer(gunMat, 0f, 0.085f, 0.07f, 0.056f, 0.04f, 0.035f, "#222528", texId = gunmetalTex)
+                drawCylX(gunMat, 0f, 0.16f, 0f, 0.028f, 0.03f, "#2d3035")
             }
             "h" -> {
-                drawBox(gunMat, 0f, 0.135f, 0f, 0.04f, 0.04f, 0.34f, b2)
-                drawBox(gunMat, 0f, 0.095f, 0.15f, 0.04f, 0.075f, 0.04f, b2)
-                drawBox(gunMat, 0f, 0.095f, -0.15f, 0.04f, 0.075f, 0.04f, b2)
+                drawChamfer(gunMat, 0f, 0.135f, 0f, 0.042f, 0.04f, 0.34f, b2, texId = gunmetalTex)
+                drawChamfer(gunMat, 0f, 0.095f, 0.15f, 0.042f, 0.075f, 0.04f, b2, texId = gunmetalTex)
+                drawChamfer(gunMat, 0f, 0.095f, -0.15f, 0.042f, 0.075f, 0.04f, b2, texId = gunmetalTex)
             }
             "i" -> {
-                drawBox(gunMat, 0f, 0.085f, f + 0.1f, 0.02f, 0.045f, 0.02f, c2)
-                drawBox(gunMat, 0f, 0.075f, -f + 0.05f, 0.04f, 0.04f, 0.02f, c2)
+                drawChamfer(gunMat, 0f, 0.085f, f + 0.1f, 0.022f, 0.045f, 0.022f, c2, texId = gunmetalTex)
+                drawChamfer(gunMat, 0f, 0.075f, -f + 0.05f, 0.042f, 0.04f, 0.022f, c2, texId = gunmetalTex)
             }
         }
         if (spec.bipod) {
-            drawBoxRot(gunMat, -0.07f, -0.12f, f + 0.25f, 0.02f, 0.24f, 0.02f, c2, 17f, 0f)
-            drawBoxRot(gunMat, 0.07f, -0.12f, f + 0.25f, 0.02f, 0.24f, 0.02f, c2, 17f, 0f)
+            drawChamferRot(gunMat, -0.07f, -0.12f, f + 0.25f, 0.022f, 0.24f, 0.022f, c2, 17f, 0f, texId = gunmetalTex)
+            drawChamferRot(gunMat, 0.07f, -0.12f, f + 0.25f, 0.022f, 0.24f, 0.022f, c2, 17f, 0f, texId = gunmetalTex)
         }
         if (!hasPat && skin?.decorations?.contains("stripe") == true) {
-            drawBox(gunMat, 0f, 0f, 0.15f, 0.13f, 0.15f, 0.09f, "#ffffff")
+            drawChamfer(gunMat, 0f, 0f, 0.15f, 0.13f, 0.15f, 0.09f, "#ffffff")
         }
     }
 
@@ -1692,6 +1770,45 @@ class GlWorldRenderer(
         Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
         val em = if (emissive) (customEmissive ?: colorHex) else "#000000"
         drawMesh(boxMesh, childMatrix, colorHex, emissiveHex = em, texId = texId, uvOffsetX = uvOffsetX, specular = specular)
+    }
+
+    private fun drawChamfer(
+        parent: FloatArray,
+        x: Float, y: Float, z: Float,
+        w: Float, h: Float, d: Float,
+        colorHex: String,
+        emissive: Boolean = false,
+        customEmissive: String? = null,
+        texId: Int = whiteTex,
+        uvOffsetX: Float = 0f,
+        specular: Float = 0.28f
+    ) {
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        Matrix.scaleM(tmpLocal, 0, w, h, d)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
+        val em = if (emissive) (customEmissive ?: colorHex) else "#000000"
+        drawMesh(chamferMesh, childMatrix, colorHex, emissiveHex = em, texId = texId, uvOffsetX = uvOffsetX, specular = specular)
+    }
+
+    private fun drawChamferRot(
+        parent: FloatArray,
+        x: Float, y: Float, z: Float,
+        w: Float, h: Float, d: Float,
+        colorHex: String,
+        rxDeg: Float,
+        rzDeg: Float,
+        emissive: Boolean = false,
+        texId: Int = whiteTex,
+        specular: Float = 0.28f
+    ) {
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.translateM(tmpLocal, 0, x, y, z)
+        if (rxDeg != 0f) Matrix.rotateM(tmpLocal, 0, rxDeg, 1f, 0f, 0f)
+        if (rzDeg != 0f) Matrix.rotateM(tmpLocal, 0, rzDeg, 0f, 0f, 1f)
+        Matrix.scaleM(tmpLocal, 0, w, h, d)
+        Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
+        drawMesh(chamferMesh, childMatrix, colorHex, emissiveHex = if (emissive) colorHex else "#000000", texId = texId, specular = specular)
     }
 
     private fun drawBoxRot(
@@ -1740,7 +1857,7 @@ class GlWorldRenderer(
         Matrix.rotateM(tmpLocal, 0, 90f, 1f, 0f, 0f)
         Matrix.scaleM(tmpLocal, 0, diameter, len, diameter)
         Matrix.multiplyMM(childMatrix, 0, parent, 0, tmpLocal, 0)
-        drawMesh(cylMesh, childMatrix, colorHex, emissiveHex = if (emissive) colorHex else "#000000", specular = 0.6f)
+        drawMesh(cylMesh, childMatrix, colorHex, emissiveHex = if (emissive) colorHex else "#000000", texId = gunmetalTex, specular = 0.68f)
     }
 
     private val tmpTrans = FloatArray(16)
@@ -1882,19 +1999,22 @@ class GlWorldRenderer(
                 vec3 viewDir = normalize(uCameraPos - vWorldPos);
                 vec3 halfVec = normalize(sunDir + viewDir);
                 float ndotl = max(dot(n, sunDir), 0.0);
-                float sun = ndotl * 0.74;
-                float spec = pow(max(dot(n, halfVec), 0.0), 28.0) * (uSpecular + 0.06);
-                float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.18;
-                vec3 hemi = mix(vec3(0.36, 0.38, 0.42), vec3(0.86, 0.84, 0.78), n.y * 0.5 + 0.5);
+                float wrapDiff = max(dot(n, sunDir) * 0.5 + 0.5, 0.0);
+                float sun = ndotl * 0.72 + wrapDiff * 0.14;
+                float specTight = pow(max(dot(n, halfVec), 0.0), 46.0) * (uSpecular * 0.85 + 0.04);
+                float specBroad = pow(max(dot(n, halfVec), 0.0), 12.0) * (uSpecular * 0.24);
+                float spec = specTight + specBroad;
+                float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.2) * 0.20;
+                vec3 hemi = mix(vec3(0.34, 0.36, 0.40), vec3(0.88, 0.85, 0.78), n.y * 0.5 + 0.5);
                 vec3 baseCol = uColor.rgb * tex.rgb;
                 vec3 sunWarm = vec3(1.0, 0.94, 0.84) * sun;
-                vec3 lit = baseCol * (hemi + sunWarm) + vec3(spec) * vec3(1.0, 0.96, 0.88) + baseCol * rim + uEmissive;
+                vec3 lit = baseCol * (hemi + sunWarm) + vec3(spec) * vec3(1.0, 0.96, 0.90) + baseCol * rim + uEmissive;
 
-                // Filmic saturation & contrast color grading (PUBG / CODM visual styles)
+                // Filmic saturation & contrast color grading (PUBG Realistic / Vivid styles)
                 float luma = dot(lit, vec3(0.299, 0.587, 0.114));
                 vec3 graded = mix(vec3(luma), lit, uGrade.x);
                 graded = (graded - 0.5) * uGrade.y + 0.5;
-                graded = graded / (graded + vec3(0.22)) * 1.18;
+                graded = graded / (graded + vec3(0.20)) * 1.18;
                 graded = clamp(graded + vec3(0.02, 0.01, -0.01) * uGrade.z, 0.0, 1.0);
 
                 float fogFactor = clamp((vDepth - uFogRange.x) / max(1.0, uFogRange.y - uFogRange.x), 0.0, 1.0);

@@ -4,7 +4,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -80,6 +83,120 @@ object MeshBuilder {
         return toBuffer(v.toFloatArray())
     }
 
+    /**
+     * Chamfered beveled 3D box (8-sided beveled profile extruded along Z with beveled front/back caps)
+     * so firearm receivers, armor plates, tactical pouches, crates, and vehicles catch realistic rim highlights.
+     */
+    fun chamferedBox(w: Float = 1f, h: Float = 1f, d: Float = 1f, bevel: Float = 0.14f): GlMesh {
+        val hx = w * 0.5f
+        val hy = h * 0.5f
+        val hz = d * 0.5f
+        val bx = hx * (1f - bevel)
+        val by = hy * (1f - bevel)
+        val bz = hz * (1f - bevel * 0.65f)
+        val v = ArrayList<Float>(132 * FLOATS_PER_VERTEX)
+
+        // Octagonal XY ring extruded from -bz to +bz
+        val ringX = floatArrayOf(-bx, bx, hx, hx, bx, -bx, -hx, -hx)
+        val ringY = floatArrayOf(-hy, -hy, -by, by, hy, hy, by, -by)
+        for (i in 0 until 8) {
+            val j = (i + 1) % 8
+            val x0 = ringX[i]; val y0 = ringY[i]
+            val x1 = ringX[j]; val y1 = ringY[j]
+            val u0 = i / 8f; val u1 = (i + 1) / 8f
+            v.pushTri(x0, y0, bz, u0, 1f, x1, y1, bz, u1, 1f, x1, y1, -bz, u1, 0f)
+            v.pushTri(x0, y0, bz, u0, 1f, x1, y1, -bz, u1, 0f, x0, y0, -bz, u0, 0f)
+            // Beveled front collar to +hz inner face
+            v.pushTri(x0, y0, bz, u0, 0.2f, x0 * 0.86f, y0 * 0.86f, hz, u0, 0f, x1 * 0.86f, y1 * 0.86f, hz, u1, 0f)
+            v.pushTri(x0, y0, bz, u0, 0.2f, x1 * 0.86f, y1 * 0.86f, hz, u1, 0f, x1, y1, bz, u1, 0.2f)
+            // Beveled back collar to -hz inner face
+            v.pushTri(x1, y1, -bz, u1, 0.2f, x1 * 0.86f, y1 * 0.86f, -hz, u1, 0f, x0 * 0.86f, y0 * 0.86f, -hz, u0, 0f)
+            v.pushTri(x1, y1, -bz, u1, 0.2f, x0 * 0.86f, y0 * 0.86f, -hz, u0, 0f, x0, y0, -bz, u0, 0.2f)
+            // Front & back cap triangles
+            v.pushTri(0f, 0f, hz, 0.5f, 0.5f, x0 * 0.86f, y0 * 0.86f, hz, u0, 0.5f, x1 * 0.86f, y1 * 0.86f, hz, u1, 0.5f, 0f, 0f, 1f)
+            v.pushTri(0f, 0f, -hz, 0.5f, 0.5f, x1 * 0.86f, y1 * 0.86f, -hz, u1, 0.5f, x0 * 0.86f, y0 * 0.86f, -hz, u0, 0.5f, 0f, 0f, -1f)
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
+    /**
+     * Sculpted ergonomic tactical rifle buttstock tapering from +0.5 (receiver) back to -0.5 (buttpad).
+     */
+    fun rifleStock(len: Float = 0.34f): GlMesh {
+        val v = ArrayList<Float>(96 * FLOATS_PER_VERTEX)
+        val slices = 5
+        fun stockSection(t: Float): FloatArray {
+            // t=0 front attachment .. t=1 rear buttpad
+            val z = len * (0.5f - t)
+            val topY = 0.055f - t * 0.015f + sin(t * PI.toFloat()) * 0.012f
+            val botY = -0.025f - t * 0.085f
+            val halfW = 0.028f + t * 0.014f
+            return floatArrayOf(z, topY, botY, halfW)
+        }
+        for (s in 0 until slices) {
+            val t0 = s.toFloat() / slices
+            val t1 = (s + 1).toFloat() / slices
+            val a = stockSection(t0)
+            val b = stockSection(t1)
+            val z0 = a[0]; val top0 = a[1]; val bot0 = a[2]; val w0 = a[3]
+            val z1 = b[0]; val top1 = b[1]; val bot1 = b[2]; val w1 = b[3]
+            // Right wall
+            v.pushTri(w0, bot0, z0, t0, 1f, w1, bot1, z1, t1, 1f, w1, top1, z1, t1, 0f)
+            v.pushTri(w0, bot0, z0, t0, 1f, w1, top1, z1, t1, 0f, w0, top0, z0, t0, 0f)
+            // Left wall
+            v.pushTri(-w1, bot1, z1, t1, 1f, -w0, bot0, z0, t0, 1f, -w0, top0, z0, t0, 0f)
+            v.pushTri(-w1, bot1, z1, t1, 1f, -w0, top0, z0, t0, 0f, -w1, top1, z1, t1, 0f)
+            // Top cheek rest
+            v.pushTri(-w0, top0, z0, t0, 0f, w0, top0, z0, t0, 1f, w1, top1, z1, t1, 1f)
+            v.pushTri(-w0, top0, z0, t0, 0f, w1, top1, z1, t1, 1f, -w1, top1, z1, t1, 0f)
+            // Bottom edge
+            v.pushTri(-w1, bot1, z1, t1, 0f, w1, bot1, z1, t1, 1f, w0, bot0, z0, t0, 1f)
+            v.pushTri(-w1, bot1, z1, t1, 0f, w0, bot0, z0, t0, 1f, -w0, bot0, z0, t0, 0f)
+        }
+        val end = stockSection(1f)
+        v.pushTri(-end[3], end[2], end[0], 0f, 1f, end[3], end[2], end[0], 1f, 1f, end[3], end[1], end[0], 1f, 0f, 0f, 0f, -1f)
+        v.pushTri(-end[3], end[2], end[0], 0f, 1f, end[3], end[1], end[0], 1f, 0f, -end[3], end[1], end[0], 0f, 0f, 0f, 0f, -1f)
+        return toBuffer(v.toFloatArray())
+    }
+
+    /**
+     * Sculpted human combat boot with rounded toe cap, arched instep, and rubber tread sole.
+     */
+    fun combatBoot(): GlMesh {
+        val v = ArrayList<Float>(120 * FLOATS_PER_VERTEX)
+        val segs = 12
+        val stacks = 4
+        val step = (2.0 * PI / segs).toFloat()
+        fun bootPt(st: Int, seg: Int): Triple<Float, Float, Float> {
+            val t = st.toFloat() / stacks // 0 sole bottom .. 1 collar top
+            val a = seg * step
+            val c = cos(a); val s = sin(a)
+            val rx = if (t < 0.25f) 0.068f else 0.056f
+            val rzFwd = 0.145f - t * 0.055f
+            val rzBack = 0.065f
+            val z = if (s >= 0f) s * rzFwd else s * rzBack
+            val y = -0.048f + t * 0.095f
+            return Triple(c * rx, y, z)
+        }
+        for (st in 0 until stacks) {
+            val v0 = 1f - st.toFloat() / stacks
+            val v1 = 1f - (st + 1).toFloat() / stacks
+            for (seg in 0 until segs) {
+                val u0 = seg.toFloat() / segs; val u1 = (seg + 1).toFloat() / segs
+                val p00 = bootPt(st, seg); val p10 = bootPt(st, seg + 1)
+                val p11 = bootPt(st + 1, seg + 1); val p01 = bootPt(st + 1, seg)
+                v.pushTri(p00.first, p00.second, p00.third, u0, v0, p10.first, p10.second, p10.third, u1, v0, p11.first, p11.second, p11.third, u1, v1)
+                v.pushTri(p00.first, p00.second, p00.third, u0, v0, p11.first, p11.second, p11.third, u1, v1, p01.first, p01.second, p01.third, u0, v1)
+            }
+        }
+        // Sole bottom cap
+        for (seg in 0 until segs) {
+            val p0 = bootPt(0, seg); val p1 = bootPt(0, seg + 1)
+            v.pushTri(0f, -0.048f, 0.03f, 0.5f, 0.5f, p1.first, p1.second, p1.third, 1f, 0f, p0.first, p0.second, p0.third, 0f, 0f, 0f, -1f, 0f)
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
     fun plane(w: Float, d: Float, uvRepeat: Float = 1f): GlMesh {
         val x = w * 0.5f
         val z = d * 0.5f
@@ -90,9 +207,9 @@ object MeshBuilder {
     }
 
     /**
-     * Subdivided 3D rolling terrain mesh aligned cleanly to world [0..size] x [0..size].
+     * High-resolution subdivided 3D rolling terrain mesh aligned to world [0..size] x [0..size].
      */
-    fun terrainGrid(size: Float, subdivisions: Int = 78, uvRepeat: Float = 68f, mapIndex: Int = 0): GlMesh {
+    fun terrainGrid(size: Float, subdivisions: Int = 112, uvRepeat: Float = 92f, mapIndex: Int = 0): GlMesh {
         val v = ArrayList<Float>(subdivisions * subdivisions * 6 * FLOATS_PER_VERTEX)
         val cell = size / subdivisions
         val uvStep = uvRepeat / subdivisions
@@ -117,11 +234,10 @@ object MeshBuilder {
                 val n01 = TerrainField.slopeNormal(x0, z1, mapIndex)
                 val n11 = TerrainField.slopeNormal(x1, z1, mapIndex)
 
-                // Triangle 1: (00, 01, 11)
                 v.pushSmoothVert(x0, y00, z0, n00.first, n00.second, n00.third, u0, v0)
                 v.pushSmoothVert(x0, y01, z1, n01.first, n01.second, n01.third, u0, v1)
                 v.pushSmoothVert(x1, y11, z1, n11.first, n11.second, n11.third, u1, v1)
-                // Triangle 2: (00, 11, 10)
+
                 v.pushSmoothVert(x0, y00, z0, n00.first, n00.second, n00.third, u0, v0)
                 v.pushSmoothVert(x1, y11, z1, n11.first, n11.second, n11.third, u1, v1)
                 v.pushSmoothVert(x1, y10, z0, n10.first, n10.second, n10.third, u1, v0)
@@ -131,7 +247,7 @@ object MeshBuilder {
     }
 
     /**
-     * Crossed 3-plane star grass tuft (base at y=0, tip at y=0.88) for alpha-cutout foliage textures.
+     * Crossed 3-plane star grass tuft (base at y=0, tip at y=height) for alpha-cutout foliage textures.
      */
     fun grassCluster(width: Float = 0.95f, height: Float = 0.78f): GlMesh {
         val v = ArrayList<Float>(36 * FLOATS_PER_VERTEX)
@@ -154,16 +270,16 @@ object MeshBuilder {
     }
 
     /**
-     * Pre-batched N-S and E-W asphalt highways following 3D heightmap terrain (1 draw call instead of 56).
+     * Pre-batched N-S and E-W asphalt highways following 3D heightmap terrain cleanly with crisp tiled UVs.
      */
     fun batchedCrossroads(mapIndex: Int): GlMesh {
-        val v = ArrayList<Float>(60 * 6 * FLOATS_PER_VERTEX)
-        val halfW = 4.5f
-        for (seg in 1..28) {
-            val z0 = seg * 10f - 5.2f
-            val z1 = seg * 10f + 5.2f
-            val y0 = TerrainField.heightAt(150f, z0, mapIndex) + 0.05f
-            val y1 = TerrainField.heightAt(150f, z1, mapIndex) + 0.05f
+        val v = ArrayList<Float>(120 * 6 * FLOATS_PER_VERTEX)
+        val halfW = 4.6f
+        for (seg in 1..56) {
+            val z0 = seg * 5f - 2.6f
+            val z1 = seg * 5f + 2.6f
+            val y0 = TerrainField.heightAt(150f, z0, mapIndex) + 0.055f
+            val y1 = TerrainField.heightAt(150f, z1, mapIndex) + 0.055f
             v.pushSmoothVert(150f - halfW, y0, z0, 0f, 1f, 0f, 0f, 0f)
             v.pushSmoothVert(150f - halfW, y1, z1, 0f, 1f, 0f, 0f, 1f)
             v.pushSmoothVert(150f + halfW, y1, z1, 0f, 1f, 0f, 1f, 1f)
@@ -171,11 +287,11 @@ object MeshBuilder {
             v.pushSmoothVert(150f + halfW, y1, z1, 0f, 1f, 0f, 1f, 1f)
             v.pushSmoothVert(150f + halfW, y0, z0, 0f, 1f, 0f, 1f, 0f)
 
-            if (seg != 15) {
-                val x0 = seg * 10f - 5.2f
-                val x1 = seg * 10f + 5.2f
-                val hy0 = TerrainField.heightAt(x0, 150f, mapIndex) + 0.045f
-                val hy1 = TerrainField.heightAt(x1, 150f, mapIndex) + 0.045f
+            if (seg != 29 && seg != 30) {
+                val x0 = seg * 5f - 2.6f
+                val x1 = seg * 5f + 2.6f
+                val hy0 = TerrainField.heightAt(x0, 150f, mapIndex) + 0.05f
+                val hy1 = TerrainField.heightAt(x1, 150f, mapIndex) + 0.05f
                 v.pushSmoothVert(x0, hy0, 150f + halfW, 0f, 1f, 0f, 0f, 0f)
                 v.pushSmoothVert(x1, hy1, 150f + halfW, 0f, 1f, 0f, 0f, 1f)
                 v.pushSmoothVert(x1, hy1, 150f - halfW, 0f, 1f, 0f, 1f, 1f)
@@ -190,12 +306,12 @@ object MeshBuilder {
     /**
      * Pre-batched spatial chunk of hundreds of 3-plane grass tufts in world space for 1-draw-call rendering.
      */
-    fun batchedGrassChunk(props: List<GrassProp>, mapIndex: Int, width: Float = 1.08f, height: Float = 0.88f): GlMesh? {
+    fun batchedGrassChunk(props: List<GrassProp>, mapIndex: Int, width: Float = 1.12f, height: Float = 0.92f): GlMesh? {
         if (props.isEmpty()) return null
         val v = ArrayList<Float>(props.size * 18 * FLOATS_PER_VERTEX)
         val angles = floatArrayOf(0f, (PI / 3.0).toFloat(), (2.0 * PI / 3.0).toFloat())
         for (g in props) {
-            val gy = TerrainField.heightAt(g.x, g.z, mapIndex) - 0.03f
+            val gy = TerrainField.heightAt(g.x, g.z, mapIndex) - 0.04f
             val hw = width * 0.5f * g.scale
             val h = height * g.scale
             for (a in angles) {
@@ -211,6 +327,224 @@ object MeshBuilder {
                 v.pushSmoothVert(x0, gy, z0, 0f, 1f, 0f, 0f, 1f)
                 v.pushSmoothVert(x1, gy + h, z1, 0f, 1f, 0f, 1f, 0f)
                 v.pushSmoothVert(x0, gy + h, z0, 0f, 1f, 0f, 0f, 0f)
+            }
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
+    /**
+     * Organically sculpted human head mesh preserving sphere UV alignment (+Z face center at u = 0.25).
+     * Shapes brow ridge, recessed eye sockets, nose bridge, cheekbones, and tapered human jawline.
+     */
+    fun anatomicalHead(radius: Float = 0.142f, rings: Int = 20, sectors: Int = 28): GlMesh {
+        fun displace(theta: Float, phi: Float): Triple<Float, Float, Float> {
+            val u = phi / (2f * PI.toFloat())
+            val v = theta / PI.toFloat()
+            val sinT = sin(theta)
+            val cosT = cos(theta)
+            val cosP = cos(phi)
+            val sinP = sin(phi)
+
+            // Base human skull proportions (slightly taller & deeper cranium)
+            var rx = radius * 0.90f
+            var ry = radius * 1.12f
+            var rz = radius * 1.02f
+
+            // Taper lower jaw & chin smoothly instead of ball silhouette
+            if (v > 0.56f) {
+                val jawT = ((v - 0.56f) / 0.44f).coerceIn(0f, 1f)
+                rx *= (1f - jawT * 0.26f)
+                // Back of neck/occiput tucks slightly inward
+                if (sinP < 0f) {
+                    rz *= (1f - jawT * 0.22f)
+                }
+            }
+
+            var x = sinT * cosP * rx
+            var y = cosT * ry
+            var z = sinT * sinP * rz
+
+            // Forward face sculpting (+Z hemisphere around u = 0.25)
+            val du = abs(u - 0.25f)
+            if (du < 0.16f && v in 0.28f..0.92f) {
+                // Brow ridge
+                val browW = exp(-((v - 0.41f) * 14f) * ((v - 0.41f) * 14f) - (du * 12f) * (du * 12f))
+                z += radius * 0.055f * browW
+
+                // Subtle eye socket recesses
+                val eyeL = exp(-((v - 0.48f) * 20f) * ((v - 0.48f) * 20f) - ((u - 0.19f) * 24f) * ((u - 0.19f) * 24f))
+                val eyeR = exp(-((v - 0.48f) * 20f) * ((v - 0.48f) * 20f) - ((u - 0.31f) * 24f) * ((u - 0.31f) * 24f))
+                z -= radius * 0.052f * (eyeL + eyeR)
+
+                // Sculpted human nose bridge & tip
+                val noseV = ((v - 0.45f) / 0.17f)
+                if (noseV in 0f..1f) {
+                    val noseProfile = sin(noseV * PI.toFloat()) * (0.55f + 0.45f * noseV)
+                    val noseWidth = exp(-(du * 34f) * (du * 34f))
+                    z += radius * 0.145f * noseProfile * noseWidth
+                }
+
+                // Cheekbone prominence
+                val cheekL = exp(-((v - 0.57f) * 16f) * ((v - 0.57f) * 16f) - ((u - 0.16f) * 18f) * ((u - 0.16f) * 18f))
+                val cheekR = exp(-((v - 0.57f) * 16f) * ((v - 0.57f) * 16f) - ((u - 0.34f) * 18f) * ((u - 0.34f) * 18f))
+                z += radius * 0.045f * (cheekL + cheekR)
+
+                // Forward chin tip
+                val chinW = exp(-((v - 0.80f) * 14f) * ((v - 0.80f) * 14f) - (du * 16f) * (du * 16f))
+                z += radius * 0.06f * chinW
+                y -= radius * 0.04f * chinW
+            }
+            return Triple(x, y, z)
+        }
+
+        val vList = ArrayList<Float>(rings * sectors * 6 * FLOATS_PER_VERTEX)
+        for (r in 0 until rings) {
+            val t0 = (r.toFloat() / rings) * PI.toFloat()
+            val t1 = ((r + 1).toFloat() / rings) * PI.toFloat()
+            for (s in 0 until sectors) {
+                val p0 = (s.toFloat() / sectors) * (2f * PI.toFloat())
+                val p1 = ((s + 1).toFloat() / sectors) * (2f * PI.toFloat())
+                val u0 = s.toFloat() / sectors; val u1 = (s + 1).toFloat() / sectors
+                val v0 = r.toFloat() / rings; val v1 = (r + 1).toFloat() / rings
+
+                val a = displace(t0, p0)
+                val b = displace(t1, p0)
+                val c = displace(t1, p1)
+                val d = displace(t0, p1)
+
+                if (r > 0) {
+                    vList.pushSmoothVert(a.first, a.second, a.third, a.first, a.second, a.third, u0, v0)
+                    vList.pushSmoothVert(b.first, b.second, b.third, b.first, b.second, b.third, u0, v1)
+                    vList.pushSmoothVert(d.first, d.second, d.third, d.first, d.second, d.third, u1, v0)
+                }
+                if (r < rings - 1) {
+                    vList.pushSmoothVert(b.first, b.second, b.third, b.first, b.second, b.third, u0, v1)
+                    vList.pushSmoothVert(c.first, c.second, c.third, c.first, c.second, c.third, u1, v1)
+                    vList.pushSmoothVert(d.first, d.second, d.third, d.first, d.second, d.third, u1, v0)
+                }
+            }
+        }
+        return toBuffer(vList.toFloatArray())
+    }
+
+    /**
+     * Athletic contoured upper torso mesh with V-taper waist, chest definition, and shoulder breadth.
+     */
+    fun sculptedTorso(height: Float = 0.52f, stacks: Int = 8, sectors: Int = 20): GlMesh {
+        val halfH = height * 0.5f
+        val vList = ArrayList<Float>(stacks * sectors * 6 * FLOATS_PER_VERTEX)
+        fun torsoPoint(st: Int, sec: Int): Triple<Float, Float, Float> {
+            val hT = st.toFloat() / stacks // 0 bottom waist .. 1 top shoulders
+            val y = -halfH + hT * height
+            val phi = (sec.toFloat() / sectors) * (2f * PI.toFloat())
+            val c = cos(phi)
+            val s = sin(phi)
+            // Width flares smoothly from waist to broad deltoid/ribcage shoulders
+            val rx = 0.162f + 0.072f * sin(hT * PI.toFloat() * 0.68f) + (if (hT > 0.72f) 0.014f else 0f)
+            // Chest fullness in front (+Z) and slight taper at neck base
+            val chestBulge = if (s > 0f) 0.032f * sin(hT * PI.toFloat() * 0.85f) * s else 0f
+            val rz = 0.115f + 0.030f * sin(hT * PI.toFloat() * 0.75f) + chestBulge
+            return Triple(c * rx, y, s * rz)
+        }
+
+        for (st in 0 until stacks) {
+            val v0 = 1f - st.toFloat() / stacks
+            val v1 = 1f - (st + 1).toFloat() / stacks
+            for (sec in 0 until sectors) {
+                val u0 = sec.toFloat() / sectors
+                val u1 = (sec + 1).toFloat() / sectors
+                val p00 = torsoPoint(st, sec)
+                val p10 = torsoPoint(st, sec + 1)
+                val p11 = torsoPoint(st + 1, sec + 1)
+                val p01 = torsoPoint(st + 1, sec)
+
+                vList.pushSmoothVert(p00.first, p00.second, p00.third, p00.first, 0.15f, p00.third, u0, v0)
+                vList.pushSmoothVert(p10.first, p10.second, p10.third, p10.first, 0.15f, p10.third, u1, v0)
+                vList.pushSmoothVert(p11.first, p11.second, p11.third, p11.first, 0.15f, p11.third, u1, v1)
+
+                vList.pushSmoothVert(p00.first, p00.second, p00.third, p00.first, 0.15f, p00.third, u0, v0)
+                vList.pushSmoothVert(p11.first, p11.second, p11.third, p11.first, 0.15f, p11.third, u1, v1)
+                vList.pushSmoothVert(p01.first, p01.second, p01.third, p01.first, 0.15f, p01.third, u0, v1)
+            }
+        }
+        return toBuffer(vList.toFloatArray())
+    }
+
+    /**
+     * Muscular contoured limb segment (thigh/calf/upper-arm/forearm) with organic mid-belly swell.
+     */
+    fun sculptedLimb(
+        radiusTop: Float,
+        radiusMid: Float,
+        radiusBottom: Float,
+        height: Float,
+        stacks: Int = 5,
+        segments: Int = 14
+    ): GlMesh {
+        val halfH = height * 0.5f
+        val vList = ArrayList<Float>(stacks * segments * 6 * FLOATS_PER_VERTEX)
+        fun radAt(t: Float): Float {
+            // t=0 bottom .. t=1 top; organic muscle peak around t=0.62
+            val base = radiusBottom + (radiusTop - radiusBottom) * t
+            val belly = exp(-((t - 0.62f) * 3.1f) * ((t - 0.62f) * 3.1f)) * max(0f, radiusMid - (radiusTop + radiusBottom) * 0.5f)
+            return base + belly
+        }
+        val step = (2.0 * PI / segments).toFloat()
+        for (st in 0 until stacks) {
+            val t0 = st.toFloat() / stacks
+            val t1 = (st + 1).toFloat() / stacks
+            val y0 = -halfH + t0 * height
+            val y1 = -halfH + t1 * height
+            val r0 = radAt(t0)
+            val r1 = radAt(t1)
+            val v0 = 1f - t0
+            val v1 = 1f - t1
+            for (i in 0 until segments) {
+                val a0 = i * step
+                val a1 = (i + 1) * step
+                val c0 = cos(a0); val s0 = sin(a0)
+                val c1 = cos(a1); val s1 = sin(a1)
+                val u0 = i.toFloat() / segments
+                val u1 = (i + 1).toFloat() / segments
+
+                vList.pushSmoothVert(c0 * r0, y0, s0 * r0, c0, 0f, s0, u0, v0)
+                vList.pushSmoothVert(c1 * r0, y0, s1 * r0, c1, 0f, s1, u1, v0)
+                vList.pushSmoothVert(c1 * r1, y1, s1 * r1, c1, 0f, s1, u1, v1)
+
+                vList.pushSmoothVert(c0 * r0, y0, s0 * r0, c0, 0f, s0, u0, v0)
+                vList.pushSmoothVert(c1 * r1, y1, s1 * r1, c1, 0f, s1, u1, v1)
+                vList.pushSmoothVert(c0 * r1, y1, s0 * r1, c0, 0f, s0, u0, v1)
+            }
+        }
+        return toBuffer(vList.toFloatArray())
+    }
+
+    /**
+     * Multi-faceted natural craggy rock boulder with deterministic surface displacement.
+     */
+    fun sculptedBoulder(radius: Float = 1f, rings: Int = 7, sectors: Int = 10): GlMesh {
+        fun rockPt(r: Int, s: Int): Triple<Float, Float, Float> {
+            val t = (r.toFloat() / rings) * PI.toFloat()
+            val p = (s.toFloat() / sectors) * (2f * PI.toFloat())
+            val jitter = 0.80f + 0.24f * sin(t * 3.1f + p * 2.3f) + 0.14f * cos(p * 4.2f - t * 2.1f)
+            val rad = radius * jitter
+            return Triple(sin(t) * cos(p) * rad, cos(t) * rad * 0.85f, sin(t) * sin(p) * rad)
+        }
+        val v = ArrayList<Float>(rings * sectors * 6 * FLOATS_PER_VERTEX)
+        for (r in 0 until rings) {
+            val v0 = r.toFloat() / rings; val v1 = (r + 1).toFloat() / rings
+            for (s in 0 until sectors) {
+                val u0 = s.toFloat() / sectors; val u1 = (s + 1).toFloat() / sectors
+                val a = rockPt(r, s)
+                val b = rockPt(r + 1, s)
+                val c = rockPt(r + 1, s + 1)
+                val d = rockPt(r, s + 1)
+                if (r > 0) {
+                    v.pushTri(a.first, a.second, a.third, u0, v0, b.first, b.second, b.third, u0, v1, d.first, d.second, d.third, u1, v0)
+                }
+                if (r < rings - 1) {
+                    v.pushTri(b.first, b.second, b.third, u0, v1, c.first, c.second, c.third, u1, v1, d.first, d.second, d.third, u1, v0)
+                }
             }
         }
         return toBuffer(v.toFloatArray())
@@ -380,27 +714,5 @@ object MeshBuilder {
         return toBuffer(v.toFloatArray())
     }
 
-    fun rockPolyhedron(radius: Float): GlMesh {
-        val t = (1f + sqrt(5f)) * 0.5f
-        val norm = sqrt(1f + t * t)
-        val a = radius / norm
-        val b = radius * t / norm
-        val pts = arrayOf(
-            floatArrayOf(-a, b, 0f), floatArrayOf(a, b, 0f), floatArrayOf(-a, -b, 0f), floatArrayOf(a, -b, 0f),
-            floatArrayOf(0f, -a, b), floatArrayOf(0f, a, b), floatArrayOf(0f, -a, -b), floatArrayOf(0f, a, -b),
-            floatArrayOf(b, 0f, -a), floatArrayOf(b, 0f, a), floatArrayOf(-b, 0f, -a), floatArrayOf(-b, 0f, a)
-        )
-        val faces = arrayOf(
-            intArrayOf(0, 11, 5), intArrayOf(0, 5, 1), intArrayOf(0, 1, 7), intArrayOf(0, 7, 10), intArrayOf(0, 10, 11),
-            intArrayOf(1, 5, 9), intArrayOf(5, 11, 4), intArrayOf(11, 10, 2), intArrayOf(10, 7, 6), intArrayOf(7, 1, 8),
-            intArrayOf(3, 9, 4), intArrayOf(3, 4, 2), intArrayOf(3, 2, 6), intArrayOf(3, 6, 8), intArrayOf(3, 8, 9),
-            intArrayOf(4, 9, 5), intArrayOf(2, 4, 11), intArrayOf(6, 2, 10), intArrayOf(8, 6, 7), intArrayOf(9, 8, 1)
-        )
-        val v = ArrayList<Float>(faces.size * 3 * FLOATS_PER_VERTEX)
-        for (f in faces) {
-            val p0 = pts[f[0]]; val p1 = pts[f[1]]; val p2 = pts[f[2]]
-            v.pushTri(p0[0], p0[1], p0[2], 0f, 0f, p1[0], p1[1], p1[2], 1f, 0f, p2[0], p2[1], p2[2], 0.5f, 1f)
-        }
-        return toBuffer(v.toFloatArray())
-    }
+    fun rockPolyhedron(radius: Float): GlMesh = sculptedBoulder(radius)
 }

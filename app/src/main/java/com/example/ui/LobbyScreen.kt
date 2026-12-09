@@ -88,8 +88,8 @@ fun LobbyScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         if (profileState !is UiState.Success) {
             Image(
-                painter = painterResource(id = R.drawable.zone_zero_cover_1796817981158),
-                contentDescription = "غلاف منطقة الصفر",
+                painter = painterResource(id = R.drawable.img_strike_zone_cover_1796821873204),
+                contentDescription = "غلاف Strike Zone",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )

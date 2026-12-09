@@ -228,7 +228,7 @@ private fun ZoneZeroGameHost(
     val zzcAwarded by viewModel.lastZzcAwarded.collectAsStateWithLifecycle()
     val levelUpTo by viewModel.lastLevelUpTo.collectAsStateWithLifecycle()
 
-    val renderer = remember(viewModel) { GlWorldRenderer(viewModel.simulation) }
+    val renderer = remember(viewModel) { GlWorldRenderer(context.applicationContext, viewModel.simulation) }
     var glSurfaceView by remember { mutableStateOf<GLSurfaceView?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current

@@ -317,8 +317,8 @@ fun AuthScreen(
             .background(TacticalBg)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.zone_zero_cover_1796817981158),
-            contentDescription = "صورة غلاف لعبة منطقة الصفر",
+            painter = painterResource(id = R.drawable.img_strike_zone_cover_1796821873204),
+            contentDescription = "صورة غلاف لعبة Strike Zone",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )

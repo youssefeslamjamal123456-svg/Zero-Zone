@@ -587,9 +587,9 @@ class BattleSimulation {
             val map = GameCatalog.MAPS[cfg.mapIndex.coerceIn(0, 2)]
             val df = cfg.difficulty.coerceIn(0, 2)
 
-            obstacles = ArrayList(420)
+            obstacles = ArrayList(520)
             mountains = ArrayList(34)
-            grass = ArrayList(3400)
+            grass = ArrayList(5400)
             cars = ArrayList(12)
             loot = ArrayList(360)
             vendingMachines = ArrayList(8)
@@ -640,7 +640,7 @@ class BattleSimulation {
             val mapIdx = cfg.mapIndex.coerceIn(0, 2)
             fun isNearRoad(x: Float, z: Float): Boolean = abs(x - 150f) < 5.5f || abs(z - 150f) < 5.5f
 
-            for (i in 0 until 3400) {
+            for (i in 0 until 5400) {
                 val gx = r(4f, mapSize - 4f)
                 val gz = r(4f, mapSize - 4f)
                 if (isNearRoad(gx, gz) || TerrainField.isWaterAt(gx, gz, mapIdx)) continue
@@ -648,7 +648,7 @@ class BattleSimulation {
                     GrassProp(
                         x = gx,
                         z = gz,
-                        scale = r(0.75f, 1.55f),
+                        scale = r(0.72f, 1.72f),
                         rx = r(-0.14f, 0.14f),
                         ry = r(0f, 6.28f),
                         rz = r(-0.14f, 0.14f)
@@ -672,7 +672,7 @@ class BattleSimulation {
             }
 
             val treeProb = floatArrayOf(0.68f, 0.36f, 0.50f)[mapIdx]
-            for (i in 0 until 210) {
+            for (i in 0 until 250) {
                 val x = r(6f, mapSize - 6f)
                 val z = r(6f, mapSize - 6f)
                 if (isNearRoad(x, z) || TerrainField.isWaterAt(x, z, mapIdx)) continue
@@ -680,18 +680,18 @@ class BattleSimulation {
                 if (rng.nextFloat() < treeProb) {
                     obstacles.add(Obstacle(x, z, 1.1f, 6.2f, 0, map.treeFoliageHex, rotY = r(0f, 6.28f), y = gy))
                 } else {
-                    val rad = r(1.3f, 2.7f)
+                    val rad = r(1.3f, 2.8f)
                     obstacles.add(Obstacle(x, z, rad, rad * 1.55f, 1, map.rockHex, rotY = r(0f, 3f), rotX = r(0f, 3f), y = gy))
                 }
             }
 
             // Dense wild shrubs for stealth & realistic foliage cover
-            for (i in 0 until 95) {
+            for (i in 0 until 145) {
                 val x = r(8f, mapSize - 8f)
                 val z = r(8f, mapSize - 8f)
                 if (isNearRoad(x, z) || TerrainField.isWaterAt(x, z, mapIdx)) continue
                 val gy = TerrainField.heightAt(x, z, mapIdx)
-                obstacles.add(Obstacle(x, z, 0.25f, 1.4f, 6, map.treeFoliageHex, rotY = r(0f, 6.28f), width = r(1.1f, 1.7f), y = gy))
+                obstacles.add(Obstacle(x, z, 0.25f, 1.45f, 6, map.treeFoliageHex, rotY = r(0f, 6.28f), width = r(1.1f, 1.8f), y = gy))
             }
 
             val bColors = arrayOf("#b4aa9a", "#929498", "#ba8464", "#828e9c")
