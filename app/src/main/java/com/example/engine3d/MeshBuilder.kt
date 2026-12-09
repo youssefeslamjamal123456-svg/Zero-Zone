@@ -13,7 +13,8 @@ import kotlin.math.sqrt
 
 class GlMesh(
     val buffer: FloatBuffer,
-    val vertexCount: Int
+    val vertexCount: Int,
+    var vboId: Int = 0
 )
 
 object MeshBuilder {
@@ -207,40 +208,114 @@ object MeshBuilder {
     }
 
     /**
-     * High-resolution subdivided 3D rolling terrain mesh aligned to world [0..size] x [0..size].
+     * High-resolution subdivided 3D rolling terrain split into chunksPerSide x chunksPerSide frustum-cullable VBOs.
      */
-    fun terrainGrid(size: Float, subdivisions: Int = 112, uvRepeat: Float = 92f, mapIndex: Int = 0): GlMesh {
-        val v = ArrayList<Float>(subdivisions * subdivisions * 6 * FLOATS_PER_VERTEX)
-        val cell = size / subdivisions
-        val uvStep = uvRepeat / subdivisions
-        for (gz in 0 until subdivisions) {
-            val z0 = gz * cell
-            val z1 = (gz + 1) * cell
-            val v0 = gz * uvStep
-            val v1 = (gz + 1) * uvStep
-            for (gx in 0 until subdivisions) {
-                val x0 = gx * cell
-                val x1 = (gx + 1) * cell
-                val u0 = gx * uvStep
-                val u1 = (gx + 1) * uvStep
+    fun terrainChunks(
+        size: Float,
+        chunksPerSide: Int = 6,
+        subdivisionsPerChunk: Int = 24,
+        uvRepeat: Float = 96f,
+        mapIndex: Int = 0
+    ): Array<GlMesh> {
+        val totalSubs = chunksPerSide * subdivisionsPerChunk
+        val cell = size / totalSubs
+        val uvStep = uvRepeat / totalSubs
+        return Array(chunksPerSide * chunksPerSide) { idx ->
+            val cz = idx / chunksPerSide
+            val cx = idx % chunksPerSide
+            val v = ArrayList<Float>(subdivisionsPerChunk * subdivisionsPerChunk * 6 * FLOATS_PER_VERTEX)
+            val gxStart = cx * subdivisionsPerChunk
+            val gzStart = cz * subdivisionsPerChunk
+            for (lz in 0 until subdivisionsPerChunk) {
+                val gz = gzStart + lz
+                val z0 = gz * cell
+                val z1 = (gz + 1) * cell
+                val v0 = gz * uvStep
+                val v1 = (gz + 1) * uvStep
+                for (lx in 0 until subdivisionsPerChunk) {
+                    val gx = gxStart + lx
+                    val x0 = gx * cell
+                    val x1 = (gx + 1) * cell
+                    val u0 = gx * uvStep
+                    val u1 = (gx + 1) * uvStep
 
-                val y00 = TerrainField.heightAt(x0, z0, mapIndex)
-                val y10 = TerrainField.heightAt(x1, z0, mapIndex)
-                val y01 = TerrainField.heightAt(x0, z1, mapIndex)
-                val y11 = TerrainField.heightAt(x1, z1, mapIndex)
+                    val y00 = TerrainField.heightAt(x0, z0, mapIndex)
+                    val y10 = TerrainField.heightAt(x1, z0, mapIndex)
+                    val y01 = TerrainField.heightAt(x0, z1, mapIndex)
+                    val y11 = TerrainField.heightAt(x1, z1, mapIndex)
 
-                val n00 = TerrainField.slopeNormal(x0, z0, mapIndex)
-                val n10 = TerrainField.slopeNormal(x1, z0, mapIndex)
-                val n01 = TerrainField.slopeNormal(x0, z1, mapIndex)
-                val n11 = TerrainField.slopeNormal(x1, z1, mapIndex)
+                    val n00 = TerrainField.slopeNormal(x0, z0, mapIndex)
+                    val n10 = TerrainField.slopeNormal(x1, z0, mapIndex)
+                    val n01 = TerrainField.slopeNormal(x0, z1, mapIndex)
+                    val n11 = TerrainField.slopeNormal(x1, z1, mapIndex)
 
-                v.pushSmoothVert(x0, y00, z0, n00.first, n00.second, n00.third, u0, v0)
-                v.pushSmoothVert(x0, y01, z1, n01.first, n01.second, n01.third, u0, v1)
-                v.pushSmoothVert(x1, y11, z1, n11.first, n11.second, n11.third, u1, v1)
+                    v.pushSmoothVert(x0, y00, z0, n00.first, n00.second, n00.third, u0, v0)
+                    v.pushSmoothVert(x0, y01, z1, n01.first, n01.second, n01.third, u0, v1)
+                    v.pushSmoothVert(x1, y11, z1, n11.first, n11.second, n11.third, u1, v1)
 
-                v.pushSmoothVert(x0, y00, z0, n00.first, n00.second, n00.third, u0, v0)
-                v.pushSmoothVert(x1, y11, z1, n11.first, n11.second, n11.third, u1, v1)
-                v.pushSmoothVert(x1, y10, z0, n10.first, n10.second, n10.third, u1, v0)
+                    v.pushSmoothVert(x0, y00, z0, n00.first, n00.second, n00.third, u0, v0)
+                    v.pushSmoothVert(x1, y11, z1, n11.first, n11.second, n11.third, u1, v1)
+                    v.pushSmoothVert(x1, y10, z0, n10.first, n10.second, n10.third, u1, v0)
+                }
+            }
+            toBuffer(v.toFloatArray())
+        }
+    }
+
+    /**
+     * Water disc with seamless tiled UVs across lake radius for animated shimmering reflections.
+     */
+    fun waterDisc(radius: Float = 36f, uvRepeat: Float = 7f, segments: Int = 36): GlMesh {
+        val v = ArrayList<Float>(segments * 3 * FLOATS_PER_VERTEX)
+        val step = (2.0 * PI / segments).toFloat()
+        val halfUv = uvRepeat * 0.5f
+        for (i in 0 until segments) {
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            v.pushTri(
+                0f, 0f, 0f, halfUv, halfUv,
+                c0 * radius, 0f, s0 * radius, halfUv + halfUv * c0, halfUv + halfUv * s0,
+                c1 * radius, 0f, s1 * radius, halfUv + halfUv * c1, halfUv + halfUv * s1,
+                0f, 1f, 0f
+            )
+        }
+        return toBuffer(v.toFloatArray())
+    }
+
+    /**
+     * Seamless panoramic sky dome inverted inward around camera covering zenith through warm lower horizon.
+     */
+    fun skyDome(radius: Float = 260f, rings: Int = 10, sectors: Int = 24): GlMesh {
+        val v = ArrayList<Float>(rings * sectors * 6 * FLOATS_PER_VERTEX)
+        val maxTheta = (PI * 0.62).toFloat()
+        for (r in 0 until rings) {
+            val t0 = (r.toFloat() / rings) * maxTheta
+            val t1 = ((r + 1).toFloat() / rings) * maxTheta
+            val y0 = cos(t0) * radius; val sin0 = sin(t0)
+            val y1 = cos(t1) * radius; val sin1 = sin(t1)
+            val v0 = r.toFloat() / rings
+            val v1 = (r + 1).toFloat() / rings
+            for (s in 0 until sectors) {
+                val p0 = (s.toFloat() / sectors) * (2f * PI.toFloat())
+                val p1 = ((s + 1).toFloat() / sectors) * (2f * PI.toFloat())
+                val c0 = cos(p0); val s0 = sin(p0)
+                val c1 = cos(p1); val s1 = sin(p1)
+                val ax = sin0 * c0 * radius; val az = sin0 * s0 * radius
+                val bx = sin1 * c0 * radius; val bz = sin1 * s0 * radius
+                val cx = sin1 * c1 * radius; val cz = sin1 * s1 * radius
+                val dx = sin0 * c1 * radius; val dz = sin0 * s1 * radius
+                val u0 = s.toFloat() / sectors; val u1 = (s + 1).toFloat() / sectors
+
+                if (r > 0) {
+                    v.pushSmoothVert(ax, y0, az, 0f, 1f, 0f, u0, v0)
+                    v.pushSmoothVert(dx, y0, dz, 0f, 1f, 0f, u1, v0)
+                    v.pushSmoothVert(bx, y1, bz, 0f, 1f, 0f, u0, v1)
+                }
+                v.pushSmoothVert(bx, y1, bz, 0f, 1f, 0f, u0, v1)
+                v.pushSmoothVert(dx, y0, dz, 0f, 1f, 0f, u1, v0)
+                v.pushSmoothVert(cx, y1, cz, 0f, 1f, 0f, u1, v1)
             }
         }
         return toBuffer(v.toFloatArray())

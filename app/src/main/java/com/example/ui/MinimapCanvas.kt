@@ -32,8 +32,24 @@ fun MinimapCanvas(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val sizeDp = if (expanded) 216.dp else 108.dp
-    val mapCfg = GameCatalog.MAPS[snapshot.mapIndex.coerceIn(0, 2)]
-    val groundColor = Color(GameCatalog.parseColorInt(mapCfg.groundHex))
+    val groundColor = remember(snapshot.mapIndex) {
+        val mapCfg = GameCatalog.MAPS[snapshot.mapIndex.coerceIn(0, 2)]
+        Color(GameCatalog.parseColorInt(mapCfg.groundHex))
+    }
+    val textPaint = remember(expanded) {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.argb(230, 255, 255, 255)
+            textAlign = android.graphics.Paint.Align.CENTER
+            textSize = if (expanded) 22f else 12.5f
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+    }
+    val conePath = remember { Path() }
+    val vmStroke = remember { Stroke(width = 1.1f) }
+    val dropStroke = remember { Stroke(width = 1.3f) }
+    val blueZoneStroke = remember { Stroke(width = 2.6f) }
+    val whiteZoneStroke = remember { Stroke(width = 1.4f) }
 
     Canvas(
         modifier = modifier
@@ -64,14 +80,6 @@ fun MinimapCanvas(
                 end = Offset(w, pos),
                 strokeWidth = 1f
             )
-        }
-
-        val textPaint = android.graphics.Paint().apply {
-            color = android.graphics.Color.argb(230, 255, 255, 255)
-            textAlign = android.graphics.Paint.Align.CENTER
-            textSize = if (expanded) 22f else 12.5f
-            isFakeBoldText = true
-            isAntiAlias = true
         }
 
         for (p in GameCatalog.MAP_PLACES) {
@@ -106,7 +114,7 @@ fun MinimapCanvas(
                 color = Color.White,
                 topLeft = Offset(vx - 3.6f, vz - 3.6f),
                 size = Size(7.2f, 7.2f),
-                style = Stroke(width = 1.1f)
+                style = vmStroke
             )
         }
 
@@ -139,7 +147,7 @@ fun MinimapCanvas(
                 color = Color.White,
                 topLeft = Offset(dx - 5f, dz - 5f),
                 size = Size(10f, 10f),
-                style = Stroke(width = 1.3f)
+                style = dropStroke
             )
         }
 
@@ -148,7 +156,7 @@ fun MinimapCanvas(
             color = Color(0xFF1898FF),
             radius = snapshot.zoneR * k,
             center = Offset(snapshot.zoneX * k, snapshot.zoneZ * k),
-            style = Stroke(width = 2.6f)
+            style = blueZoneStroke
         )
 
         // Next Safe White Circle
@@ -156,7 +164,7 @@ fun MinimapCanvas(
             color = Color.White.copy(alpha = 0.9f),
             radius = snapshot.targetZoneR * k,
             center = Offset(snapshot.targetZoneX * k, snapshot.targetZoneZ * k),
-            style = Stroke(width = 1.4f)
+            style = whiteZoneStroke
         )
 
         // Player directional cone + marker
@@ -166,12 +174,11 @@ fun MinimapCanvas(
         val fz = cos(snapshot.playerYaw)
         val rx = cos(snapshot.playerYaw)
         val rz = -sin(snapshot.playerYaw)
-        val conePath = Path().apply {
-            moveTo(px, pz)
-            lineTo(px + fx * 18f + rx * 7f, pz + fz * 18f + rz * 7f)
-            lineTo(px + fx * 18f - rx * 7f, pz + fz * 18f - rz * 7f)
-            close()
-        }
+        conePath.rewind()
+        conePath.moveTo(px, pz)
+        conePath.lineTo(px + fx * 18f + rx * 7f, pz + fz * 18f + rz * 7f)
+        conePath.lineTo(px + fx * 18f - rx * 7f, pz + fz * 18f - rz * 7f)
+        conePath.close()
         drawPath(conePath, color = Color(0x66FFFFFF))
         drawCircle(color = Color.Black, radius = 5.5f, center = Offset(px, pz))
         drawCircle(color = Color(0xFFFFC107), radius = 4.0f, center = Offset(px, pz))

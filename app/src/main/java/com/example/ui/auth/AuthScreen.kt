@@ -1,6 +1,5 @@
 package com.example.ui.auth
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -11,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,6 +67,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.data.LocalAccountStore
 import com.example.ui.theme.AmberGold
@@ -95,11 +96,10 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-@SuppressLint("DiscouragedApi")
-fun resolveWebClientId(context: Context): String? {
-    val appCtx = context.applicationContext
-    val resId = appCtx.resources.getIdentifier("default_web_client_id", "string", appCtx.packageName)
-    return if (resId != 0) appCtx.getString(resId).takeIf { it.isNotBlank() } else null
+fun resolveWebClientId(context: Context): String? = try {
+    context.applicationContext.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+} catch (_: Exception) {
+    null
 }
 
 fun attemptAutoSignIn(
@@ -132,12 +132,10 @@ fun attemptAutoSignIn(
     scope.launch {
         try {
             val activityContext = context.findActivity() ?: context
-            val cred = withTimeoutOrNull(3500L) {
-                credentialManager.getCredential(activityContext, request).credential
-            }
+            val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val authRes = withTimeoutOrNull(7000L) {
+                val authRes = withTimeoutOrNull(8000L) {
                     Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 }
                 withContext(Dispatchers.Main) {
@@ -160,13 +158,13 @@ private fun formatArabicAuthError(e: Exception): String {
     val raw = e.localizedMessage ?: e.message ?: ""
     val upper = raw.uppercase()
     return when {
+        e is NoCredentialException || upper.contains("NO CREDENTIAL") || upper.contains("NOCREDENTIAL") ->
+            "لا يوجد حساب Google مسجل على الجهاز — يمكنك اللعب مباشرة من البطاقة المجاورة."
         upper.contains("28444") || upper.contains("DEVELOPER_ERROR") || upper.contains("DEVELOPER CONSOLE") ->
-            "تعذر التحقق من بصمة التطبيق (SHA-1). لو حمّلت APK من GitHub، ارفع ملف debug.keystore.base64 أو استخدم الدخول المحلي بالأسفل."
-        upper.contains("NO CREDENTIAL") || upper.contains("NOCREDENTIAL") ->
-            "لا يوجد حساب Google مسجل أو جاهز على الجهاز. أضف حساب Google في إعدادات الهاتف أو ادخل محلياً بالأسفل."
+            "تعذر التحقق من بصمة التطبيق مع Google — اضغط (دخول محلي) أو (دخول كضيف) بالبطاقة المجاورة للبدء فوراً."
         upper.contains("NETWORK") || upper.contains("TIMEOUT") ->
-            "تعذر الاتصال بالإنترنت أو بخدمات Google Play. تأكد من الشبكة أو العب أوفلاين بالأسفل."
-        else -> "فشل تسجيل الدخول بجوجل: ${raw.ifBlank { "تحقق من اتصال الإنترنت وخدمات Google Play" }}"
+            "تعذر الاتصال بخدمات Google حالياً — تأكد من الشبكة أو اضغط (دخول كضيف) بالبطاقة المجاورة."
+        else -> "تعذر تسجيل الدخول بجوجل (${raw.take(80).ifBlank { "تحقق من حساب Google على الجهاز" }}). يمكنك الدخول فوراً بالبطاقة المجاورة."
     }
 }
 
@@ -179,11 +177,11 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     if (FirebaseApp.getApps(context).isEmpty()) {
-        onAuthError("ملف ربط السيرفر غير موجود في هذه النسخة — يمكنك الدخول محلياً بالأسفل.")
+        onAuthError("ملف ربط السيرفر غير موجود — اضغط (دخول محلي) أو (دخول كضيف) بالبطاقة المجاورة.")
         return
     }
     val clientId = resolveWebClientId(context) ?: run {
-        onAuthError("معرف تسجيل الدخول غير مكتمل في هذه النسخة — يمكنك الدخول محلياً بالأسفل.")
+        onAuthError("معرف تسجيل الدخول غير مكتمل — اضغط (دخول محلي) أو (دخول كضيف) بالبطاقة المجاورة.")
         return
     }
     val activityContext = context.findActivity()
@@ -197,69 +195,28 @@ fun onGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val credResult = withTimeoutOrNull(14000L) {
-                credentialManager.getCredential(activityContext, request).credential
-            }
-            if (credResult == null) {
-                withContext(Dispatchers.Main) {
-                    onAuthError("انتهت مهلة نافذة Google — تأكد من الإنترنت أو ادخل باسمك مباشرة بالأسفل.")
-                }
-                return@launch
-            }
+            val credResult = credentialManager.getCredential(activityContext, request).credential
             if (credResult is CustomCredential && credResult.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(credResult.data).idToken
-                val signedIn = withTimeoutOrNull(12000L) {
+                val signedIn = withTimeoutOrNull(14000L) {
                     Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 }
                 withContext(Dispatchers.Main) {
                     if (signedIn?.user != null || Firebase.auth.currentUser != null) {
                         onAuthSuccess()
                     } else {
-                        onAuthError("تعذر إكمال المصادقة مع الخادم (انتهت المهلة) — ادخل بالأسفل الآن.")
+                        onAuthError("انتهت مهلة المصادقة مع الخادم — يمكنك الدخول محلياً بالبطاقة المجاورة الآن.")
                     }
                 }
             } else {
-                withContext(Dispatchers.Main) { onAuthError("نوع بيانات اعتماد غير متوقع") }
+                withContext(Dispatchers.Main) { onAuthError("نوع بيانات اعتماد غير متوقع — جرب الدخول المحلي.") }
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             withContext(Dispatchers.Main) { onAuthCancelled() }
-        } catch (primaryEx: Exception) {
-            Log.w("Auth", "Primary GetSignInWithGoogleOption failed, trying GetGoogleIdOption fallback", primaryEx)
-            try {
-                val fallbackOption = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(clientId)
-                    .setAutoSelectEnabled(false)
-                    .build()
-                val fallbackRequest = GetCredentialRequest.Builder()
-                    .addCredentialOption(fallbackOption)
-                    .build()
-                val fallbackCred = withTimeoutOrNull(12000L) {
-                    credentialManager.getCredential(activityContext, fallbackRequest).credential
-                }
-                if (fallbackCred is CustomCredential && fallbackCred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(fallbackCred.data).idToken
-                    val signedIn = withTimeoutOrNull(12000L) {
-                        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                    }
-                    withContext(Dispatchers.Main) {
-                        if (signedIn?.user != null || Firebase.auth.currentUser != null) {
-                            onAuthSuccess()
-                        } else {
-                            onAuthError("انتهت مهلة الاتصال بالسيرفر — يمكنك اللعب مباشرة بالاسم بالأسفل.")
-                        }
-                    }
-                } else {
-                    withContext(Dispatchers.Main) { onAuthError(formatArabicAuthError(primaryEx)) }
-                }
-            } catch (cancelEx: GetCredentialCancellationException) {
-                Log.w("Auth", "Fallback Google Sign-In cancelled: ${cancelEx.message}", cancelEx)
-                withContext(Dispatchers.Main) { onAuthCancelled() }
-            } catch (fallbackEx: Exception) {
-                Log.e("Auth", "Google Sign-In failed", fallbackEx)
-                withContext(Dispatchers.Main) { onAuthError(formatArabicAuthError(primaryEx)) }
-            }
+        } catch (e: Exception) {
+            Log.e("Auth", "Google Sign-In failed", e)
+            withContext(Dispatchers.Main) { onAuthError(formatArabicAuthError(e)) }
         }
     }
 }
@@ -295,7 +252,6 @@ fun AuthScreen(
     val lastCreds = remember(context) { LocalAccountStore.getLastEnteredCredentials(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var showLocalFallback by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var playerName by remember { mutableStateOf(lastCreds.first) }
     var gmailInput by remember { mutableStateOf(lastCreds.second) }
@@ -326,187 +282,174 @@ fun AuthScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.horizontalGradient(
+                    Brush.verticalGradient(
                         listOf(
-                            Color(0xF00B100A),
-                            Color(0xC00B100A),
-                            Color(0x450B100A)
+                            Color(0xB8090E08),
+                            Color(0x88090E08),
+                            Color(0xD8090E08)
                         )
                     )
                 )
         )
 
-        // PUBG-style Season / Build Tag on Top-End
+        // PUBG-style Season Badge Top-End
         Surface(
-            color = Color(0xAA0D140C),
+            color = Color(0xCC0D140C),
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .safeDrawingPadding()
-                .padding(16.dp)
-                .border(1.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                .padding(12.dp)
+                .border(1.dp, AmberGold.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "BATTLE ROYALE 3D",
-                    color = AmberGold,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "•",
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontSize = 11.sp
-                )
-                Text(
-                    text = "SEASON 01",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("BATTLE ROYALE 3D", color = AmberGold, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                Text("•", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
+                Text("SEASON 01", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
 
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 24.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Surface(
-                color = Color(0xDC111910),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .widthIn(max = 460.dp)
-                    .border(1.5.dp, AmberGold.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            val isLandscapeWide = maxWidth >= 560.dp
+
+            val googleCard: @Composable (Modifier) -> Unit = { mod ->
+                Surface(
+                    color = Color(0xE0111810),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = mod.border(1.5.dp, AmberGold.copy(alpha = 0.72f), RoundedCornerShape(18.dp))
                 ) {
-                    Text(
-                        text = "STRIKE ZONE • منطقة الاشتباك",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = AmberGold,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "معركة الباتل رويال الواقعية — اهبط بالمظلة، جهز أسلحتك وسكوبك، قد السيارات، وكن آخر الناجين.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.92f)
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        FeaturePill(Icons.Default.SportsEsports, "49 سلاح وسكوب", Modifier.weight(1f))
-                        FeaturePill(Icons.Default.MilitaryTech, "11 بدلة ورويال", Modifier.weight(1f))
-                        FeaturePill(Icons.Default.CloudDone, if (hasFirebase) "حفظ سحابي" else "حفظ تلقائي", Modifier.weight(1f))
-                    }
-
-                    if (!errorMessage.isNullOrBlank()) {
                         Text(
-                            text = errorMessage ?: "",
-                            color = TacticalCrimson,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold
+                            text = "STRIKE ZONE • منطقة الاشتباك",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = AmberGold,
+                            fontWeight = FontWeight.ExtraBold
                         )
-                    }
-
-                    if (hasFirebase) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Button(
-                            onClick = {
-                                errorMessage = null
-                                isLoading = true
-                                onGoogleSignInClicked(
-                                    context = context,
-                                    credentialManager = credentialManager,
-                                    onAuthSuccess = {
-                                        isLoading = false
-                                        onAuthSuccess()
-                                    },
-                                    onAuthError = { msg ->
-                                        isLoading = false
-                                        errorMessage = msg
-                                        showLocalFallback = true
-                                    },
-                                    scope = scope,
-                                    onAuthCancelled = {
-                                        isLoading = false
-                                    }
-                                )
-                            },
-                            enabled = !isLoading,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AmberGold,
-                                contentColor = Color(0xFF14120A)
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("google_sign_in_button")
+                        Text(
+                            text = "معركة الباتل رويال الواقعية — اهبط بالمظلة، اجمع الأسلحة والسكوبات، وقُد المدرعات.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.92f)
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = Color(0xFF14120A),
-                                    strokeWidth = 2.5.dp
-                                )
-                                Spacer(modifier = Modifier.size(8.dp))
+                            FeaturePill(Icons.Default.SportsEsports, "49 سلاح", Modifier.weight(1f))
+                            FeaturePill(Icons.Default.MilitaryTech, "11 بدلة", Modifier.weight(1f))
+                            FeaturePill(Icons.Default.CloudDone, if (hasFirebase) "أونلاين" else "محلي", Modifier.weight(1f))
+                        }
+
+                        if (!errorMessage.isNullOrBlank()) {
+                            Surface(
+                                color = Color(0x55B71C1C),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, TacticalCrimson.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                            ) {
                                 Text(
-                                    text = "جاري تسجيل الدخول...",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Login,
-                                    contentDescription = "تسجيل الدخول بحساب Google",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(
-                                    text = "تسجيل الدخول بحساب Google / Gmail",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold
+                                    text = errorMessage ?: "",
+                                    color = Color(0xFFFFD5D5),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(10.dp)
                                 )
                             }
                         }
 
-                        if (!showLocalFallback) {
-                            OutlinedButton(
-                                onClick = { showLocalFallback = true },
+                        if (hasFirebase) {
+                            Button(
+                                onClick = {
+                                    errorMessage = null
+                                    isLoading = true
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = {
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        },
+                                        onAuthError = { msg ->
+                                            isLoading = false
+                                            errorMessage = msg
+                                        },
+                                        scope = scope,
+                                        onAuthCancelled = {
+                                            isLoading = false
+                                        }
+                                    )
+                                },
+                                enabled = !isLoading,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AmberGold,
+                                    contentColor = Color(0xFF14120A)
+                                ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
-                                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                                    .testTag("toggle_offline_login_button")
+                                    .height(50.dp)
+                                    .testTag("google_sign_in_button")
                             ) {
-                                Text("أو دخول محلي / أوفلاين بدون جوجل", color = Color.White, fontWeight = FontWeight.Bold)
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = Color(0xFF14120A),
+                                        strokeWidth = 2.5.dp
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text("جاري تسجيل الدخول...", fontWeight = FontWeight.ExtraBold)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Login,
+                                        contentDescription = "تسجيل الدخول بحساب Google",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text("تسجيل الدخول بحساب Google", fontWeight = FontWeight.ExtraBold)
+                                }
                             }
                         }
                     }
+                }
+            }
 
-                    if (!hasFirebase || showLocalFallback) {
+            val quickPlayCard: @Composable (Modifier) -> Unit = { mod ->
+                Surface(
+                    color = Color(0xDC101914),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = mod.border(1.2.dp, TacticalTeal.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Text(
+                            text = if (hasFirebase) "⚡ دخول سريع (بدون جوجل)" else "🎮 دخول القائد",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TacticalTeal,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+
                         OutlinedTextField(
                             value = playerName,
                             onValueChange = {
                                 playerName = it
                                 errorMessage = null
                             },
-                            label = { Text("اسم القائد في المعركة") },
+                            label = { Text("اسم القائد") },
                             placeholder = { Text("مثال: القائد_يوسف") },
                             leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = AmberGold) },
                             singleLine = true,
@@ -518,7 +461,7 @@ fun AuthScreen(
                                 focusedLabelColor = AmberGold,
                                 unfocusedLabelColor = Color.White.copy(alpha = 0.7f)
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("commander_name_input")
@@ -530,7 +473,7 @@ fun AuthScreen(
                                 gmailInput = it
                                 errorMessage = null
                             },
-                            label = { Text("بريد Gmail لحفظ ملفك محلياً (اختياري)") },
+                            label = { Text("بريد Gmail لحفظ التقدم محلياً (اختياري)") },
                             placeholder = { Text("example@gmail.com") },
                             leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = TacticalTeal) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -543,14 +486,14 @@ fun AuthScreen(
                                 focusedLabelColor = TacticalTeal,
                                 unfocusedLabelColor = Color.White.copy(alpha = 0.7f)
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("commander_email_input")
                         )
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Button(
@@ -568,12 +511,12 @@ fun AuthScreen(
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (hasFirebase) TacticalTeal else AmberGold,
-                                    contentColor = Color(0xFF14120A)
+                                    contentColor = Color(0xFF0E1410)
                                 ),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
-                                    .weight(1.4f)
-                                    .height(50.dp)
+                                    .weight(1.3f)
+                                    .height(48.dp)
                                     .testTag("gmail_local_login_button")
                             ) {
                                 Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -586,17 +529,40 @@ fun AuthScreen(
                                     val guestName = playerName.trim().ifEmpty { "القائد" }
                                     onLocalAuthSuccess(guestName, "")
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(50.dp)
-                                    .border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .height(48.dp)
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                                     .testTag("guest_login_button")
                             ) {
                                 Text("دخول كضيف", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
+                }
+            }
+
+            if (isLandscapeWide) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 920.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    googleCard(Modifier.weight(1.05f))
+                    quickPlayCard(Modifier.weight(1f))
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    googleCard(Modifier.fillMaxWidth())
+                    quickPlayCard(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -611,13 +577,13 @@ private fun FeaturePill(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(Color(0x7722311E))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = 7.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = TacticalTeal, modifier = Modifier.size(15.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1)
+        Icon(icon, contentDescription = null, tint = TacticalTeal, modifier = Modifier.size(14.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
     }
 }

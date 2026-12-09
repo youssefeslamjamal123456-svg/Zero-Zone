@@ -113,7 +113,7 @@ fun LobbyScreen(
                 UiState.Loading -> {
                     var showBypassHint by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) {
-                        delay(2800L)
+                        delay(1200L)
                         showBypassHint = true
                     }
                     Column(
@@ -673,6 +673,13 @@ private fun SettingsTab(profile: PlayerProfile, viewModel: GameViewModel) {
             selected = st.fpsCap
         ) { v ->
             viewModel.updateSettings(profile) { it.copy(fpsCap = v) }
+        }
+        SettingRow(
+            label = "⚡ محرك السلاسة (FPS Boost)",
+            options = listOf("تلقائي ذكي Auto", "🚀 أقصى فريمات", "🖼️ دقة أصلية"),
+            selectedIndex = st.fpsBoostMode
+        ) { v ->
+            viewModel.updateSettings(profile) { it.copy(fpsBoostMode = v) }
         }
         SettingRow("📊 عرض عداد الفريمات", listOf("إخفاء", "إظهار"), if (st.showFps) 1 else 0) { v ->
             viewModel.updateSettings(profile) { it.copy(showFps = v == 1) }

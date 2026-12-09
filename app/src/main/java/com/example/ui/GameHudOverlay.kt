@@ -140,7 +140,7 @@ fun GameHudOverlay(
                     onMatchFinished(snap.finalKills, snap.finalRank, snap.matchWon, snap.finalWeaponUsed)
                 }
             }
-            delay(33L)
+            delay(20L)
         }
     }
 
@@ -281,7 +281,7 @@ fun GameHudOverlay(
                 )
             }
 
-            // Red damage vignette
+            // Red damage vignette + directional hit indicator arc
             if (hud.damageFlash > 0.01f) {
                 Box(
                     modifier = Modifier
@@ -291,6 +291,12 @@ fun GameHudOverlay(
                                 listOf(Color.Transparent, Color.Red.copy(alpha = (hud.damageFlash * 0.55f).coerceIn(0f, 0.72f)))
                             )
                         )
+                )
+            }
+            if (hud.damageDirAlpha > 0.02f) {
+                DirectionalDamageArc(
+                    relDeg = hud.damageDirDeg,
+                    alpha = hud.damageDirAlpha
                 )
             }
 
@@ -1568,6 +1574,38 @@ private fun PubgScopeOverlay(scopeMode: String, targetLocked: Boolean) {
 }
 
 @Composable
+private fun DirectionalDamageArc(relDeg: Float, alpha: Float) {
+    val a = alpha.coerceIn(0f, 1f)
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val radius = 120.dp.toPx()
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val sweep = 42f
+        val centerAngle = -90f - relDeg
+        val topLeft = Offset(cx - radius, cy - radius)
+        val arcSize = Size(radius * 2f, radius * 2f)
+        drawArc(
+            color = Color(0xFFFF2424).copy(alpha = (a * 0.85f).coerceIn(0f, 0.9f)),
+            startAngle = centerAngle - sweep * 0.5f,
+            sweepAngle = sweep,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = Color(0xFFFFB4B4).copy(alpha = (a * 0.55f).coerceIn(0f, 0.65f)),
+            startAngle = centerAngle - sweep * 0.28f,
+            sweepAngle = sweep * 0.56f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
 private fun HitmarkerOverlay(isHeadshot: Boolean) {
     val color = if (isHeadshot) AmberGold else Color.White
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1651,10 +1689,12 @@ private fun HudActionButton(
     }
 
     val isFire = id == "fl" || id == "fb"
-    val buttonShape = when (hudStyle) {
-        1 -> CutCornerShape(12.dp) // Tactical octagonal CODM bevel
-        2 -> RoundedCornerShape(10.dp) // Clean PUBG pro glass
-        else -> CircleShape // Neon Circle Pro
+    val buttonShape = remember(hudStyle) {
+        when (hudStyle) {
+            1 -> CutCornerShape(12.dp) // Tactical octagonal CODM bevel
+            2 -> RoundedCornerShape(10.dp) // Clean PUBG pro glass
+            else -> CircleShape // Neon Circle Pro
+        }
     }
     val borderColor = if (isSelectedForEdit) {
         Color(0xFF00E5FF)
@@ -1663,22 +1703,24 @@ private fun HudActionButton(
         2 -> Color.White.copy(alpha = if (isFire) 0.72f else 0.42f)
         else -> if (isFire) Color(0xFFFF5252) else Color(0xFF5CE1FF).copy(alpha = 0.78f)
     }
-    val fillBrush = when (hudStyle) {
-        1 -> Brush.verticalGradient(
-            listOf(
-                bgColor.copy(alpha = (bgColor.alpha + 0.14f).coerceAtMost(0.92f)),
-                Color(0xCC0D1214)
+    val fillBrush = remember(hudStyle, bgColor, isFire) {
+        when (hudStyle) {
+            1 -> Brush.verticalGradient(
+                listOf(
+                    bgColor.copy(alpha = (bgColor.alpha + 0.14f).coerceAtMost(0.92f)),
+                    Color(0xCC0D1214)
+                )
             )
-        )
-        2 -> Brush.radialGradient(
-            listOf(bgColor.copy(alpha = 0.42f), Color(0x44000000))
-        )
-        else -> Brush.radialGradient(
-            listOf(
-                if (isFire) Color(0xCCFF3B3B) else bgColor,
-                Color(0xAA070B0E)
+            2 -> Brush.radialGradient(
+                listOf(bgColor.copy(alpha = 0.42f), Color(0x44000000))
             )
-        )
+            else -> Brush.radialGradient(
+                listOf(
+                    if (isFire) Color(0xCCFF3B3B) else bgColor,
+                    Color(0xAA070B0E)
+                )
+            )
+        }
     }
 
     Box(

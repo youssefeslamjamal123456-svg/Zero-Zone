@@ -1,7 +1,12 @@
 package com.example
 
+import android.app.Activity
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Bundle
+import android.view.Surface
+import android.view.SurfaceHolder
+import kotlin.math.abs
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -228,8 +233,42 @@ private fun ZoneZeroGameHost(
     val zzcAwarded by viewModel.lastZzcAwarded.collectAsStateWithLifecycle()
     val levelUpTo by viewModel.lastLevelUpTo.collectAsStateWithLifecycle()
 
-    val renderer = remember(viewModel) { GlWorldRenderer(context.applicationContext, viewModel.simulation) }
+    val nativeGlSize = remember { intArrayOf(0, 0) }
+    val appliedFixedSize = remember { intArrayOf(-1, -1) }
     var glSurfaceView by remember { mutableStateOf<GLSurfaceView?>(null) }
+
+    val renderer = remember(viewModel) {
+        GlWorldRenderer(
+            context = context.applicationContext,
+            sim = viewModel.simulation,
+            onRequestRenderScale = { scale ->
+                val view = glSurfaceView ?: return@GlWorldRenderer
+                val clamped = scale.coerceIn(0.44f, 1.0f)
+                view.post {
+                    val fullW = nativeGlSize[0].takeIf { it > 0 } ?: view.width
+                    val fullH = nativeGlSize[1].takeIf { it > 0 } ?: view.height
+                    if (fullW <= 0 || fullH <= 0) return@post
+                    if (clamped >= 0.99f) {
+                        if (appliedFixedSize[0] != -1 || appliedFixedSize[1] != -1) {
+                            appliedFixedSize[0] = -1
+                            appliedFixedSize[1] = -1
+                            view.holder.setSizeFromLayout()
+                        }
+                        return@post
+                    }
+                    val minW = minOf(fullW, if (fullW >= fullH) 480 else 270)
+                    val minH = minOf(fullH, if (fullW >= fullH) 270 else 480)
+                    val targetW = ((fullW * clamped).toInt().coerceIn(minW, fullW) and 1.inv()).coerceAtLeast(2)
+                    val targetH = ((fullH * clamped).toInt().coerceIn(minH, fullH) and 1.inv()).coerceAtLeast(2)
+                    if (targetW != appliedFixedSize[0] || targetH != appliedFixedSize[1]) {
+                        appliedFixedSize[0] = targetW
+                        appliedFixedSize[1] = targetH
+                        view.holder.setFixedSize(targetW, targetH)
+                    }
+                }
+            }
+        )
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, glSurfaceView, viewModel) {
@@ -248,14 +287,62 @@ private fun ZoneZeroGameHost(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(profileState, inMatch, isEditingHud, previewSkinId) {
+    LaunchedEffect(profileState, inMatch, isEditingHud, previewSkinId, glSurfaceView) {
         val profile = (profileState as? UiState.Success)?.data
         if (profile != null) {
             val st = profile.settingsObj()
             renderer.fpsCap = st.fpsCap
             renderer.graphicsQuality = st.graphicsQuality
             renderer.graphicsStyle = st.graphicsStyle
+            renderer.fpsBoostMode = st.fpsBoostMode
             renderer.lobbyPreview = viewModel.currentLobbyPreview(profile)
+            val act = context as? Activity
+            if (act != null) {
+                val targetHz = st.fpsCap.toFloat()
+                val attrs = act.window.attributes
+                var attrsChanged = false
+                if (attrs.preferredRefreshRate != targetHz) {
+                    attrs.preferredRefreshRate = targetHz
+                    attrsChanged = true
+                }
+                val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    act.display
+                } else {
+                    @Suppress("DEPRECATION")
+                    act.windowManager.defaultDisplay
+                }
+                val activeMode = disp?.mode
+                if (disp != null && activeMode != null) {
+                    val sameResModes = disp.supportedModes.filter {
+                        it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
+                    }
+                    val bestMode = if (targetHz >= 90f) {
+                        sameResModes.filter { it.refreshRate <= targetHz + 5f }.maxByOrNull { it.refreshRate }
+                            ?: sameResModes.maxByOrNull { it.refreshRate }
+                    } else {
+                        sameResModes.minByOrNull { abs(it.refreshRate - targetHz) }
+                    }
+                    if (bestMode != null && attrs.preferredDisplayModeId != bestMode.modeId) {
+                        attrs.preferredDisplayModeId = bestMode.modeId
+                        attrsChanged = true
+                    }
+                }
+                if (attrsChanged) {
+                    act.window.attributes = attrs
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val surf = glSurfaceView?.holder?.surface
+                if (surf != null && surf.isValid) {
+                    runCatching {
+                        surf.setFrameRate(
+                            st.fpsCap.toFloat(),
+                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                        )
+                    }
+                }
+            }
         }
         renderer.isMatchMode = inMatch && !isEditingHud
     }
@@ -265,6 +352,14 @@ private fun ZoneZeroGameHost(
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
                     setEGLContextClientVersion(2)
+                    setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                    preserveEGLContextOnPause = true
+                    addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                        if (v.width > 0 && v.height > 0) {
+                            nativeGlSize[0] = v.width
+                            nativeGlSize[1] = v.height
+                        }
+                    }
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                     glSurfaceView = this

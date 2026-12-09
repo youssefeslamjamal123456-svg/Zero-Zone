@@ -247,7 +247,7 @@ class GameViewModel(
     fun retryProfileInitialization() {
         _profileInitError.value = null
         viewModelScope.launch {
-            val res = withTimeoutOrNull(8500L) {
+            val res = withTimeoutOrNull(5000L) {
                 repository.ensureProfileInitialized(currentUserId, displayName)
             }
             if (res == null) {

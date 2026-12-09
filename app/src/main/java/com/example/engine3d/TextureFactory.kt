@@ -132,38 +132,36 @@ object TextureFactory {
         canvas.drawRect(0f, 0f, sz.toFloat(), sz.toFloat(), paint)
         paint.shader = null
 
-        // 2. Real photographed hair patch tiled across top crown & back/sides of skull
-        val hairPatch = Bitmap.createBitmap(portrait, 412, 95, 200, 120)
-        val hairCanvasRect = Rect(0, 0, sz, 340)
-        canvas.drawBitmap(hairPatch, null, hairCanvasRect, paint)
-        // Side & back hair fade around u = 0..0.09 and u = 0.41..1.0
-        canvas.drawBitmap(hairPatch, null, Rect(415, 260, sz, 760), paint)
-        canvas.drawBitmap(hairPatch, null, Rect(0, 260, 96, 760), paint)
-        // Darken back scalp subtly for natural hair depth
-        paint.color = Color.argb(65, Color.red(hairSample) / 3, Color.green(hairSample) / 3, Color.blue(hairSample) / 3)
-        canvas.drawRect(0f, 0f, sz.toFloat(), 250f, paint)
+        // 2. Real photographed hair patch tiled cleanly across top crown, temples, and back of skull
+        val hairPatch = Bitmap.createBitmap(portrait, 412, 85, 200, 120)
+        canvas.drawBitmap(hairPatch, null, Rect(0, 0, sz, 345), paint)
+        canvas.drawBitmap(hairPatch, null, Rect(400, 240, sz, 720), paint)
+        canvas.drawBitmap(hairPatch, null, Rect(0, 240, 125, 720), paint)
+        // Subtle natural dark shading at back nape & crown depth
+        paint.color = Color.argb(60, Color.red(hairSample) / 3, Color.green(hairSample) / 3, Color.blue(hairSample) / 3)
+        canvas.drawRect(0f, 0f, sz.toFloat(), 245f, paint)
         hairPatch.recycle()
 
-        // 3. Soft feathered overlay of the actual human face portrait centered onto u = 0.25 (x = 256)
+        // 3. Tightly cropped front human portrait (excluding studio backdrop) aligned at u = 0.25 (x = 256)
         val faceLayer = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val fc = Canvas(faceLayer)
-        val srcFace = Rect(245, 50, 779, 808) // trims outer backdrop, preserves hairline -> brow -> eyes -> nose -> chin
-        val dstFace = Rect(82, 143, 430, 922) // aligns eyes cleanly at v ~ 0.489, nose tip at 0.64, chin at 0.86
+        val srcFace = Rect(282, 68, 742, 810)
+        val dstFace = Rect(120, 138, 392, 916)
         fc.drawBitmap(portrait, srcFace, dstFace, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
 
-        // Feathered oval alpha mask so face blends seamlessly with zero visible border seams
+        // Feathered oval alpha mask so cheeks/jawline blend into skin wrap with zero studio backdrop edges
         val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
             shader = RadialGradient(
-                256f, 525f, 256f,
-                intArrayOf(Color.BLACK, Color.BLACK, Color.argb(190, 0, 0, 0), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.52f, 0.78f, 1.0f),
+                256f, 520f, 224f,
+                intArrayOf(Color.BLACK, Color.BLACK, Color.argb(185, 0, 0, 0), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.50f, 0.78f, 1.0f),
                 Shader.TileMode.CLAMP
             )
         }
         fc.save()
-        fc.scale(0.76f, 1.54f, 256f, 525f)
-        fc.drawCircle(256f, 525f, 256f, maskPaint)
+        fc.scale(0.62f, 1.54f, 256f, 520f)
+        fc.drawCircle(256f, 520f, 224f, maskPaint)
         fc.restore()
 
         canvas.drawBitmap(faceLayer, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG))
@@ -243,80 +241,38 @@ object TextureFactory {
     }
 
     /**
-     * Opaque 512x512 dense overlapping leaf clusters for lush 3D tree canopy crowns.
+     * Real photographed dense tree foliage canopy adapted per biome (Forest, Arid Olive, Frosted Pine).
      */
-    fun createCanopyTexture(mapIndex: Int): Int {
-        val sz = 512
-        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+    fun createCanopyTexture(context: Context, mapIndex: Int): Int {
+        val bmp = decodeMutablePot(context, R.drawable.tex_tree_foliage_1796825976301, 1024)
         val canvas = Canvas(bmp)
-        val m = mapIndex.coerceIn(0, 2)
-        val baseColor = when (m) {
-            1 -> Color.rgb(112, 118, 66)
-            2 -> Color.rgb(42, 74, 52)
-            else -> Color.rgb(46, 94, 38)
-        }
-        canvas.drawColor(baseColor)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val rng = Random(mapIndex * 409 + 19)
-        for (i in 0 until 780) {
-            val shade = rng.nextFloat()
-            paint.color = when (m) {
-                1 -> if (shade < 0.4f) Color.rgb(74, 78, 40) else Color.rgb(148, 152, 92)
-                2 -> if (shade < 0.45f) Color.rgb(24, 48, 34) else if (shade > 0.85f) Color.rgb(185, 206, 214) else Color.rgb(66, 108, 76)
-                else -> if (shade < 0.42f) Color.rgb(26, 62, 22) else if (shade > 0.82f) Color.rgb(114, 168, 66) else Color.rgb(66, 126, 48)
-            }
-            val cx = rng.nextFloat() * sz
-            val cy = rng.nextFloat() * sz
-            val rx = 12f + rng.nextFloat() * 18f
-            val ry = 7f + rng.nextFloat() * 12f
-            canvas.save()
-            canvas.translate(cx, cy)
-            canvas.rotate(rng.nextFloat() * 180f)
-            canvas.drawOval(-rx, -ry, rx, ry, paint)
-            canvas.restore()
-        }
-        return uploadBitmap(bmp, repeat = true)
-    }
-
-    fun createRockTexture(): Int {
-        val sz = 512
-        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(Color.rgb(184, 180, 174))
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val rng = Random(404)
-        for (i in 0 until 2600) {
-            paint.color = if (rng.nextBoolean()) Color.argb(30, 38, 36, 34) else Color.argb(24, 242, 240, 232)
-            val rx = rng.nextFloat() * sz
-            val ry = rng.nextFloat() * sz
-            canvas.drawOval(rx, ry, rx + 10f + rng.nextFloat() * 24f, ry + 4f + rng.nextFloat() * 10f, paint)
-        }
-        paint.color = Color.argb(48, 28, 26, 24)
-        paint.strokeWidth = 3f
-        for (i in 0 until 32) {
-            val y = rng.nextFloat() * sz
-            canvas.drawLine(0f, y, sz.toFloat(), y + rng.nextFloat() * 54f - 27f, paint)
-        }
-        return uploadBitmap(bmp, repeat = true)
-    }
-
-    fun createBarkTexture(): Int {
-        val sz = 512
-        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(Color.rgb(136, 108, 82))
         val paint = Paint()
-        val rng = Random(515)
-        for (i in 0 until 280) {
-            paint.color = if (rng.nextBoolean()) Color.argb(54, 34, 22, 12) else Color.argb(34, 198, 166, 132)
-            val x = rng.nextFloat() * sz
-            paint.strokeWidth = 3f + rng.nextFloat() * 7f
-            canvas.drawLine(x, 0f, x + rng.nextFloat() * 18f - 9f, sz.toFloat(), paint)
+        when (mapIndex.coerceIn(0, 2)) {
+            1 -> {
+                paint.color = Color.argb(85, 138, 128, 62)
+                canvas.drawRect(0f, 0f, 1024f, 1024f, paint)
+            }
+            2 -> {
+                paint.color = Color.argb(105, 198, 222, 236)
+                canvas.drawRect(0f, 0f, 1024f, 1024f, paint)
+            }
         }
-        paint.color = Color.argb(36, 48, 66, 32)
-        for (i in 0 until 24) {
-            canvas.drawCircle(rng.nextFloat() * sz, rng.nextFloat() * sz, 10f + rng.nextFloat() * 20f, paint)
-        }
+        return uploadBitmap(bmp, repeat = true)
+    }
+
+    /**
+     * Real photographed craggy mountain granite cliff rock texture.
+     */
+    fun createRockTexture(context: Context): Int {
+        val bmp = decodeMutablePot(context, R.drawable.tex_granite_rock_1796825977214, 1024)
+        return uploadBitmap(bmp, repeat = true)
+    }
+
+    /**
+     * Real photographed rough pine & oak tree bark texture.
+     */
+    fun createBarkTexture(context: Context): Int {
+        val bmp = decodeMutablePot(context, R.drawable.tex_tree_bark_1796825977649, 1024)
         return uploadBitmap(bmp, repeat = true)
     }
 
@@ -338,21 +294,11 @@ object TextureFactory {
         return uploadBitmap(bmp, repeat = true)
     }
 
-    fun createContainerTexture(): Int {
-        val sz = 512
-        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(Color.rgb(218, 220, 222))
-        val paint = Paint()
-        for (x in 0 until sz step 32) {
-            paint.color = Color.argb(62, 28, 30, 32)
-            canvas.drawRect(x.toFloat(), 0f, x + 12f, sz.toFloat(), paint)
-            paint.color = Color.argb(36, 255, 255, 255)
-            canvas.drawRect(x + 12f, 0f, x + 18f, sz.toFloat(), paint)
-        }
-        paint.color = Color.argb(56, 30, 30, 30)
-        canvas.drawRect(0f, 0f, sz.toFloat(), 28f, paint)
-        canvas.drawRect(0f, sz - 28f, sz.toFloat(), sz.toFloat(), paint)
+    /**
+     * Real photographed weathered corrugated military steel shipping container panel texture.
+     */
+    fun createContainerTexture(context: Context): Int {
+        val bmp = decodeMutablePot(context, R.drawable.tex_shipping_steel_1796825978001, 1024)
         return uploadBitmap(bmp, repeat = true)
     }
 
@@ -420,39 +366,21 @@ object TextureFactory {
             val bmp = decodeMutablePot(context, R.drawable.img_tex_grass_meadow_1796821873733, 1024)
             return uploadBitmap(bmp, repeat = true)
         }
+        if (mapIndex == 1) {
+            val bmp = decodeMutablePot(context, R.drawable.tex_desert_sand_1796825977741, 1024)
+            return uploadBitmap(bmp, repeat = true)
+        }
 
-        val cfg = GameCatalog.MAPS[mapIndex.coerceIn(0, GameCatalog.MAPS.lastIndex)]
-        val sz = 1024
-        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        // Map 2 (Vikendi Alpine Snow): Blend real granite rock veins with crisp winter snow drifts
+        val bmp = decodeMutablePot(context, R.drawable.tex_granite_rock_1796825977214, 1024)
         val canvas = Canvas(bmp)
-        canvas.drawColor(GameCatalog.parseColorInt(cfg.groundHex))
-
-        val rng = Random(mapIndex * 1009 + 42)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        for (i in 0 until 7500) {
-            paint.color = if (rng.nextBoolean()) Color.argb(24, 0, 0, 0) else Color.argb(20, 255, 255, 255)
-            val x = rng.nextFloat() * sz
-            val y = rng.nextFloat() * sz
-            val s = 3f + rng.nextFloat() * 12f
-            canvas.drawRect(x, y, x + s, y + s, paint)
-        }
-
-        for (i in 0 until 150) {
-            paint.color = if (mapIndex == 2) Color.argb(28, 214, 232, 246) else Color.argb(26, 86, 66, 44)
-            canvas.drawCircle(rng.nextFloat() * sz, rng.nextFloat() * sz, 18f + rng.nextFloat() * 44f, paint)
-        }
-
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2.6f
-        val hsv = FloatArray(3)
-        for (i in 0 until 2600) {
-            hsv[0] = cfg.hueMin + rng.nextFloat() * (cfg.hueMax - cfg.hueMin)
-            hsv[1] = 0.56f
-            hsv[2] = 0.24f + rng.nextFloat() * 0.30f
-            paint.color = Color.HSVToColor(180, hsv)
-            val x = rng.nextFloat() * sz
-            val y = rng.nextFloat() * sz
-            canvas.drawLine(x, y, x + (rng.nextFloat() * 14f - 7f), y - (10f + rng.nextFloat() * 14f), paint)
+        paint.color = Color.argb(198, 224, 236, 246)
+        canvas.drawRect(0f, 0f, 1024f, 1024f, paint)
+        val rng = Random(2026)
+        for (i in 0 until 260) {
+            paint.color = if (i % 3 == 0) Color.argb(55, 180, 200, 218) else Color.argb(65, 244, 250, 255)
+            canvas.drawCircle(rng.nextFloat() * 1024f, rng.nextFloat() * 1024f, 22f + rng.nextFloat() * 58f, paint)
         }
         return uploadBitmap(bmp, repeat = true)
     }
@@ -549,7 +477,47 @@ object TextureFactory {
         return uploadBitmap(bmp, repeat = true)
     }
 
+    fun createSkyTexture(context: Context): Int {
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inScaled = false
+        }
+        val raw = BitmapFactory.decodeResource(context.resources, R.drawable.tex_sky_panorama_1796827510129, opts)
+        // Use upper 56% containing deep zenith sky, sun flare, cumulus clouds & warm horizon, mirrored horizontally for seamless 360° wrap
+        val cropH = (raw.height * 0.56f).toInt().coerceIn(64, raw.height)
+        val out = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        c.drawBitmap(raw, Rect(0, 0, raw.width, cropH), Rect(0, 0, 512, 512), p)
+        c.save()
+        c.scale(-1f, 1f, 768f, 256f)
+        c.drawBitmap(raw, Rect(0, 0, raw.width, cropH), Rect(512, 0, 1024, 512), p)
+        c.restore()
+        raw.recycle()
+        return uploadBitmap(out, repeat = true)
+    }
+
+    fun createWaterTexture(context: Context): Int {
+        val bmp = decodeMutablePot(context, R.drawable.tex_water_surface_1796827509534, 1024)
+        return uploadBitmap(bmp, repeat = true)
+    }
+
+    private var anisoChecked = false
+    private var maxAniso = 1f
+
+    private fun resolveMaxAnisotropy() {
+        if (anisoChecked) return
+        anisoChecked = true
+        val exts = GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: ""
+        if (exts.contains("GL_EXT_texture_filter_anisotropic")) {
+            val buf = FloatArray(1)
+            GLES20.glGetFloatv(0x84FF, buf, 0) // GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+            maxAniso = buf[0].coerceIn(1f, 4f)
+        }
+    }
+
     private fun uploadBitmap(bmp: Bitmap, repeat: Boolean): Int {
+        resolveMaxAnisotropy()
         val ids = IntArray(1)
         GLES20.glGenTextures(1, ids, 0)
         val texId = ids[0]
@@ -559,6 +527,9 @@ object TextureFactory {
         val wrap = if (repeat) GLES20.GL_REPEAT else GLES20.GL_CLAMP_TO_EDGE
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, wrap)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, wrap)
+        if (maxAniso > 1.1f) {
+            GLES20.glTexParameterf(GLES20.GL_TEXTURE_2D, 0x84FE, maxAniso) // GL_TEXTURE_MAX_ANISOTROPY_EXT
+        }
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
         GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
         bmp.recycle()

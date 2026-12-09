@@ -68,7 +68,8 @@ data class PlayerProfile(
         graphicsQuality = (settings["graphicsQuality"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 3,
         graphicsStyle = (settings["graphicsStyle"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 1,
         hudStyle = (settings["hudStyle"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 0,
-        soundEnabled = ((settings["soundEnabled"] as? Number)?.toInt() ?: 1) == 1
+        soundEnabled = ((settings["soundEnabled"] as? Number)?.toInt() ?: 1) == 1,
+        fpsBoostMode = (settings["fpsBoostMode"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 0
     )
 
     fun suitCoinCount(suitId: String): Int = (suitCoins[suitId] as? Number)?.toInt() ?: 0
@@ -108,7 +109,8 @@ data class PlayerProfile(
             "graphicsQuality" to 3L,
             "graphicsStyle" to 1L,
             "hudStyle" to 0L,
-            "soundEnabled" to 1L
+            "soundEnabled" to 1L,
+            "fpsBoostMode" to 0L
         )
 
         fun defaultCreateMap(userId: String, displayName: String): Map<String, Any> {
@@ -155,7 +157,8 @@ data class GameSettings(
     val graphicsQuality: Int = 3,
     val graphicsStyle: Int = 1,
     val hudStyle: Int = 0,
-    val soundEnabled: Boolean = true
+    val soundEnabled: Boolean = true,
+    val fpsBoostMode: Int = 0
 ) {
     fun toFirestoreMap(): Map<String, Long> = mapOf(
         "aimAssist" to aimAssist.toLong(),
@@ -167,7 +170,8 @@ data class GameSettings(
         "graphicsQuality" to graphicsQuality.toLong(),
         "graphicsStyle" to graphicsStyle.toLong(),
         "hudStyle" to hudStyle.toLong(),
-        "soundEnabled" to if (soundEnabled) 1L else 0L
+        "soundEnabled" to if (soundEnabled) 1L else 0L,
+        "fpsBoostMode" to fpsBoostMode.toLong()
     )
 }
 
