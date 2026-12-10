@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -140,7 +141,7 @@ fun GameHudOverlay(
                     onMatchFinished(snap.finalKills, snap.finalRank, snap.matchWon, snap.finalWeaponUsed)
                 }
             }
-            delay(20L)
+            delay(33L)
         }
     }
 
@@ -324,6 +325,24 @@ fun GameHudOverlay(
                 }
             }
 
+            // Sprint / High-speed radial tunnel vignette
+            val speedRatio = when {
+                hud.inCar && hud.playerSpeed > 14f -> ((hud.playerSpeed - 14f) / 11f).coerceIn(0f, 1f) * 0.24f
+                !hud.aiming && !hud.inPlane && !hud.freefalling && hud.playerSpeed > 6.8f -> ((hud.playerSpeed - 6.8f) / 2.2f).coerceIn(0f, 1f) * 0.14f
+                else -> 0f
+            }
+            if (speedRatio > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                listOf(Color.Transparent, Color.Transparent, Color(0xFF061018).copy(alpha = speedRatio))
+                            )
+                        )
+                )
+            }
+
             // PUBG Scope Overlay / Dynamic Crosshair + Hitmarker
             if (hud.aiming && !hud.inPlane && !hud.freefalling && !hud.inCar) {
                 PubgScopeOverlay(
@@ -335,18 +354,33 @@ fun GameHudOverlay(
             }
 
             if (hud.hitmarkerActive) {
-                HitmarkerOverlay(isHeadshot = hud.hitmarkerHeadshot)
+                HitmarkerOverlay(
+                    isHeadshot = hud.hitmarkerHeadshot,
+                    damage = hud.lastHitDamage
+                )
             }
 
-            // Top-Center PUBG Compass Bar
+            // Top-Center PUBG Compass Bar + Animated Elimination / Multi-Kill Banner
             if (!isEditingHud) {
-                CompassBar(
-                    yawDeg = hud.playerYawDeg,
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .safeDrawingPadding()
-                        .padding(top = 8.dp)
-                )
+                        .padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompassBar(yawDeg = hud.playerYawDeg)
+                    if (hud.killBannerAlpha > 0.02f && hud.killBannerTitle.isNotEmpty()) {
+                        KillEliminationBanner(
+                            title = hud.killBannerTitle,
+                            subtitle = hud.killBannerSub,
+                            streak = hud.killStreak,
+                            isHeadshot = hud.killBannerHeadshot,
+                            alpha = hud.killBannerAlpha
+                        )
+                    }
+                }
             }
 
             // Top-Left Info (ALIVE / KILLS badges), FPS, Minimap & Kill Feed
@@ -538,6 +572,22 @@ fun GameHudOverlay(
                             text = "🛒 افتح ${hud.nearVendingLabel.ifBlank { "ماكينة المعدات" }} (${hud.matchCoins} 💰)",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+                if (hud.inCar && !isEditingHud) {
+                    val kmh = (hud.playerSpeed * 4.6f).roundToInt()
+                    Surface(
+                        color = Color(0xCC0A141A),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.border(1.2.dp, Color(0xFF47C5FB), RoundedCornerShape(10.dp))
+                    ) {
+                        Text(
+                            text = "🏎️ $kmh KM/H",
+                            color = if (kmh >= 85) AmberGold else Color(0xFF5CE1FF),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -1507,6 +1557,73 @@ private fun hudButtonDisplayName(id: String): String = when (id) {
 }
 
 @Composable
+private fun KillEliminationBanner(
+    title: String,
+    subtitle: String,
+    streak: Int,
+    isHeadshot: Boolean,
+    alpha: Float
+) {
+    val accent = when {
+        streak >= 3 -> Color(0xFFFF6E40)
+        streak == 2 || isHeadshot -> AmberGold
+        else -> Color(0xFFFF4D4D)
+    }
+    Box(
+        modifier = Modifier
+            .alpha(alpha.coerceIn(0f, 1f))
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        Color(0xDD121614),
+                        if (streak >= 2 || isHeadshot) Color(0xDD382208) else Color(0xDD2E0E12),
+                        Color(0xDD121614)
+                    )
+                )
+            )
+            .border(1.4.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 16.dp, vertical = 7.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                if (streak >= 2) {
+                    Surface(
+                        color = accent,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "x$streak",
+                            color = Color.Black,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    color = Color.White.copy(alpha = 0.90f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PubgScopeOverlay(scopeMode: String, targetLocked: Boolean) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val cx = size.width * 0.5f
@@ -1516,57 +1633,97 @@ private fun PubgScopeOverlay(scopeMode: String, targetLocked: Boolean) {
             "8x", "s" -> {
                 val radius = size.minDimension * 0.42f
                 drawCircle(
-                    color = Color.Black.copy(alpha = 0.90f),
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x1238A8FF), Color(0x06102838), Color(0x38000000)),
+                        center = Offset(cx, cy),
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = Offset(cx, cy)
+                )
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.92f),
                     radius = size.maxDimension,
                     center = Offset(cx, cy),
                     style = Stroke(width = (size.maxDimension - radius) * 2f)
                 )
-                drawCircle(color = Color.Black, radius = radius, center = Offset(cx, cy), style = Stroke(width = 8f))
-                drawLine(Color.Black, Offset(cx - radius, cy), Offset(cx + radius, cy), strokeWidth = 2.2f)
-                drawLine(Color.Black, Offset(cx, cy - radius), Offset(cx, cy + radius), strokeWidth = 2.2f)
+                drawCircle(color = Color(0xFF202428), radius = radius + 4f, center = Offset(cx, cy), style = Stroke(width = 10f))
+                drawCircle(color = Color.Black, radius = radius, center = Offset(cx, cy), style = Stroke(width = 5f))
+                drawLine(Color.Black, Offset(cx - radius, cy), Offset(cx + radius, cy), strokeWidth = 2.0f)
+                drawLine(Color.Black, Offset(cx, cy - radius), Offset(cx, cy + radius), strokeWidth = 2.0f)
+                drawLine(Color.Black, Offset(cx - radius, cy), Offset(cx - radius * 0.42f, cy), strokeWidth = 5.5f)
+                drawLine(Color.Black, Offset(cx + radius * 0.42f, cy), Offset(cx + radius, cy), strokeWidth = 5.5f)
+                drawLine(Color.Black, Offset(cx, cy + radius * 0.42f), Offset(cx, cy + radius), strokeWidth = 5.5f)
                 for (t in 1..4) {
                     val d = t * 28f
                     drawLine(Color.Black, Offset(cx - 6f, cy + d), Offset(cx + 6f, cy + d), strokeWidth = 2f)
                     drawLine(Color.Black, Offset(cx + d, cy - 4f), Offset(cx + d, cy + 4f), strokeWidth = 1.6f)
                     drawLine(Color.Black, Offset(cx - d, cy - 4f), Offset(cx - d, cy + 4f), strokeWidth = 1.6f)
                 }
+                drawCircle(color = dotColor.copy(alpha = 0.35f), radius = 10f, center = Offset(cx, cy))
                 drawCircle(color = dotColor, radius = 4f, center = Offset(cx, cy))
             }
             "4x" -> {
                 val radius = size.minDimension * 0.36f
                 drawCircle(
-                    color = Color.Black.copy(alpha = 0.80f),
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x105CE1FF), Color(0x28000000)),
+                        center = Offset(cx, cy),
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = Offset(cx, cy)
+                )
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.82f),
                     radius = size.maxDimension,
                     center = Offset(cx, cy),
                     style = Stroke(width = (size.maxDimension - radius) * 2f)
                 )
-                drawCircle(color = Color(0xFF141816), radius = radius, center = Offset(cx, cy), style = Stroke(width = 6f))
+                drawCircle(color = Color(0xFF1A201E), radius = radius, center = Offset(cx, cy), style = Stroke(width = 8f))
                 val chev = Path().apply {
                     moveTo(cx - 14f, cy + 12f)
                     lineTo(cx, cy)
                     lineTo(cx + 14f, cy + 12f)
                 }
-                drawPath(chev, color = dotColor, style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawLine(Color.Black.copy(alpha = 0.85f), Offset(cx, cy + 14f), Offset(cx, cy + radius), strokeWidth = 2.4f)
-                drawLine(Color.Black.copy(alpha = 0.85f), Offset(cx - radius, cy), Offset(cx - 26f, cy), strokeWidth = 2f)
-                drawLine(Color.Black.copy(alpha = 0.85f), Offset(cx + 26f, cy), Offset(cx + radius, cy), strokeWidth = 2f)
+                drawPath(chev, color = dotColor, style = Stroke(width = 3.4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawLine(Color.Black.copy(alpha = 0.88f), Offset(cx, cy + 14f), Offset(cx, cy + radius), strokeWidth = 2.6f)
+                for (t in 1..3) {
+                    val yTick = cy + 28f * t
+                    val wTick = 12f - t * 2f
+                    drawLine(Color.Black.copy(alpha = 0.88f), Offset(cx - wTick, yTick), Offset(cx + wTick, yTick), strokeWidth = 2f)
+                }
+                drawLine(Color.Black.copy(alpha = 0.88f), Offset(cx - radius, cy), Offset(cx - 26f, cy), strokeWidth = 2.2f)
+                drawLine(Color.Black.copy(alpha = 0.88f), Offset(cx + 26f, cy), Offset(cx + radius, cy), strokeWidth = 2.2f)
             }
             "2x" -> {
                 val radius = size.minDimension * 0.29f
                 drawCircle(
-                    color = Color.Black.copy(alpha = 0.62f),
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x1244FF88), Color(0x22000000)),
+                        center = Offset(cx, cy),
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = Offset(cx, cy)
+                )
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.64f),
                     radius = size.maxDimension,
                     center = Offset(cx, cy),
                     style = Stroke(width = (size.maxDimension - radius) * 2f)
                 )
-                drawCircle(color = Color(0xFF182018), radius = radius, center = Offset(cx, cy), style = Stroke(width = 5f))
-                drawCircle(color = Color(0xFF55FF77).copy(alpha = 0.85f), radius = 24f, center = Offset(cx, cy), style = Stroke(width = 2.4f))
-                drawCircle(color = if (targetLocked) Color(0xFFFF3838) else Color(0xFF66FF88), radius = 4f, center = Offset(cx, cy))
+                drawCircle(color = Color(0xFF1E2620), radius = radius, center = Offset(cx, cy), style = Stroke(width = 7f))
+                val ringCol = if (targetLocked) Color(0xFFFF4444) else Color(0xFF55FF77)
+                drawCircle(color = ringCol.copy(alpha = 0.85f), radius = 24f, center = Offset(cx, cy), style = Stroke(width = 2.4f))
+                drawCircle(color = ringCol.copy(alpha = 0.25f), radius = 9f, center = Offset(cx, cy))
+                drawCircle(color = ringCol, radius = 4f, center = Offset(cx, cy))
             }
             else -> {
                 // Red Dot / Holographic / Iron sight
-                drawCircle(color = Color(0x88101410), radius = 58f, center = Offset(cx, cy), style = Stroke(width = 5f))
+                drawCircle(color = Color(0x99121614), radius = 60f, center = Offset(cx, cy), style = Stroke(width = 6f))
                 drawCircle(color = dotColor.copy(alpha = 0.58f), radius = 16f, center = Offset(cx, cy), style = Stroke(width = 2f))
+                drawCircle(color = dotColor.copy(alpha = 0.28f), radius = 8f, center = Offset(cx, cy))
                 drawCircle(color = dotColor, radius = 4.2f, center = Offset(cx, cy))
             }
         }
@@ -1606,7 +1763,7 @@ private fun DirectionalDamageArc(relDeg: Float, alpha: Float) {
 }
 
 @Composable
-private fun HitmarkerOverlay(isHeadshot: Boolean) {
+private fun HitmarkerOverlay(isHeadshot: Boolean, damage: Int) {
     val color = if (isHeadshot) AmberGold else Color.White
     Box(modifier = Modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1620,15 +1777,17 @@ private fun HitmarkerOverlay(isHeadshot: Boolean) {
             drawLine(color, Offset(cx - o, cy + o), Offset(cx - i, cy + i), strokeWidth = w, cap = StrokeCap.Round)
             drawLine(color, Offset(cx + i, cy + i), Offset(cx + o, cy + o), strokeWidth = w, cap = StrokeCap.Round)
         }
-        if (isHeadshot) {
+        if (damage > 0 || isHeadshot) {
             Text(
-                text = "🎯 HEADSHOT",
-                color = AmberGold,
-                fontSize = 11.sp,
+                text = if (isHeadshot && damage > 0) "🎯 -$damage HEADSHOT"
+                else if (isHeadshot) "🎯 HEADSHOT"
+                else "-$damage",
+                color = if (isHeadshot) AmberGold else Color.White.copy(alpha = 0.92f),
+                fontSize = if (isHeadshot) 12.sp else 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(top = 64.dp)
+                    .padding(top = 62.dp)
             )
         }
     }

@@ -213,7 +213,7 @@ object MeshBuilder {
     fun terrainChunks(
         size: Float,
         chunksPerSide: Int = 6,
-        subdivisionsPerChunk: Int = 24,
+        subdivisionsPerChunk: Int = 32,
         uvRepeat: Float = 96f,
         mapIndex: Int = 0
     ): Array<GlMesh> {
@@ -265,7 +265,7 @@ object MeshBuilder {
     /**
      * Water disc with seamless tiled UVs across lake radius for animated shimmering reflections.
      */
-    fun waterDisc(radius: Float = 36f, uvRepeat: Float = 7f, segments: Int = 36): GlMesh {
+    fun waterDisc(radius: Float = 36f, uvRepeat: Float = 7f, segments: Int = 64): GlMesh {
         val v = ArrayList<Float>(segments * 3 * FLOATS_PER_VERTEX)
         val step = (2.0 * PI / segments).toFloat()
         val halfUv = uvRepeat * 0.5f
@@ -287,7 +287,7 @@ object MeshBuilder {
     /**
      * Seamless panoramic sky dome inverted inward around camera covering zenith through warm lower horizon.
      */
-    fun skyDome(radius: Float = 260f, rings: Int = 10, sectors: Int = 24): GlMesh {
+    fun skyDome(radius: Float = 260f, rings: Int = 14, sectors: Int = 32): GlMesh {
         val v = ArrayList<Float>(rings * sectors * 6 * FLOATS_PER_VERTEX)
         val maxTheta = (PI * 0.62).toFloat()
         for (r in 0 until rings) {
@@ -597,7 +597,7 @@ object MeshBuilder {
     /**
      * Multi-faceted natural craggy rock boulder with deterministic surface displacement.
      */
-    fun sculptedBoulder(radius: Float = 1f, rings: Int = 7, sectors: Int = 10): GlMesh {
+    fun sculptedBoulder(radius: Float = 1f, rings: Int = 9, sectors: Int = 14): GlMesh {
         fun rockPt(r: Int, s: Int): Triple<Float, Float, Float> {
             val t = (r.toFloat() / rings) * PI.toFloat()
             val p = (s.toFloat() / sectors) * (2f * PI.toFloat())

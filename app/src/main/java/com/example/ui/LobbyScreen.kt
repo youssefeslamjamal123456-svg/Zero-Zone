@@ -41,12 +41,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.app.Activity
+import android.os.Build
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -658,6 +661,32 @@ private fun CareerTab(
 @Composable
 private fun SettingsTab(profile: PlayerProfile, viewModel: GameViewModel) {
     val st: GameSettings = profile.settingsObj()
+    val ctx = LocalContext.current
+    val displayMaxHz = remember(ctx) {
+        val act = ctx as? Activity
+        val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            act?.display
+        } else {
+            @Suppress("DEPRECATION")
+            act?.windowManager?.defaultDisplay
+        }
+        val active = disp?.mode
+        val modes = disp?.supportedModes?.filter {
+            active == null || (it.physicalWidth == active.physicalWidth && it.physicalHeight == active.physicalHeight)
+        }.orEmpty()
+        (modes.maxOfOrNull { it.refreshRate } ?: active?.refreshRate ?: 60f).roundToInt().coerceAtLeast(60)
+    }
+    val fpsOptions = remember(displayMaxHz) {
+        buildList {
+            add("30" to 30)
+            add("60" to 60)
+            add("90" to 90)
+            add("120" to 120)
+            if (displayMaxHz >= 140) add("144 ⚡" to 144)
+            if (displayMaxHz >= 160) add("165 ⚡" to 165)
+            if (displayMaxHz >= 300) add("360 ⚡" to 360)
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("🔥 الجرافيك والألوان (PUBG / CODM)", style = MaterialTheme.typography.titleMedium, color = AmberGold)
@@ -669,11 +698,22 @@ private fun SettingsTab(profile: PlayerProfile, viewModel: GameViewModel) {
         }
         SettingRowValues(
             label = "🎞️ الفريمات (FPS)",
-            options = listOf("30" to 30, "60" to 60, "90" to 90, "120" to 120),
+            options = fpsOptions,
             selected = st.fpsCap
         ) { v ->
-            viewModel.updateSettings(profile) { it.copy(fpsCap = v) }
+            viewModel.updateSettings(profile) {
+                it.copy(fpsCap = v, fpsBoostMode = if (v >= 120) 1 else it.fpsBoostMode)
+            }
         }
+        Text(
+            text = if (displayMaxHz >= 140) {
+                "🖥️ شاشة جهازك تدعم حتى ${displayMaxHz}Hz — أوضاع التردد الفائق مفعّلة فعلياً"
+            } else {
+                "🖥️ شاشة جهازك الحالية: ${displayMaxHz}Hz • 144 / 165 / 360 FPS تتفعل تلقائياً فقط على الشاشات الداعمة لها"
+            },
+            color = Color(0xFF5CE1FF),
+            style = MaterialTheme.typography.labelSmall
+        )
         SettingRow(
             label = "⚡ محرك السلاسة (FPS Boost)",
             options = listOf("تلقائي ذكي Auto", "🚀 أقصى فريمات", "🖼️ دقة أصلية"),

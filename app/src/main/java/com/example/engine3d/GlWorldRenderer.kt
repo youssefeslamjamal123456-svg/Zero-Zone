@@ -2,6 +2,7 @@ package com.example.engine3d
 
 import android.content.Context
 import android.graphics.Color
+import android.opengl.EGL14
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -60,10 +61,10 @@ class GlWorldRenderer(
 
     @Volatile var lobbyPreview = LobbyPreviewState()
     @Volatile var isMatchMode = false
-    @Volatile var fpsCap = 60
+    @Volatile var fpsCap = 120
     @Volatile var graphicsQuality = 3
     @Volatile var graphicsStyle = 1
-    @Volatile var fpsBoostMode = 0 // 0=Auto, 1=MaxFPS, 2=NativeFullRes
+    @Volatile var fpsBoostMode = 1 // 0=Auto, 1=MaxFPS, 2=NativeFullRes
 
     private lateinit var opaqueShader: ShaderHandles
     private lateinit var alphaShader: ShaderHandles
@@ -74,6 +75,8 @@ class GlWorldRenderer(
     private var skyTex = 0
     private var waterTex = 0
     private var fabricTex = 0
+    private var armorTex = 0
+    private var supplyCrateTex = 0
     private var faceTex = 0
     private var skinTex = 0
     private var gunmetalTex = 0
@@ -167,9 +170,11 @@ class GlWorldRenderer(
     private var fpsCount = 0
     private var fpsWindowStartNs = System.nanoTime()
     private var lastScaleEvalNs = System.nanoTime()
-    private var currentRenderScale = 0.74f
+    private var currentRenderScale = 0.55f
     private var lastDispatchedScale = -1f
     private var lastBoostMode = -1
+    private var appliedSwapInterval = -1
+    private var builtGrassPerfLow = false
     private var boundVbo = 0
     private var boundTexId = 0
     private var cullEnabled = false
@@ -179,6 +184,7 @@ class GlWorldRenderer(
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glCullFace(GLES20.GL_BACK)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
+        appliedSwapInterval = -1
         cullEnabled = false
         boundVbo = 0
         boundTexId = 0
@@ -193,6 +199,8 @@ class GlWorldRenderer(
         skyTex = TextureFactory.createSkyTexture(context)
         waterTex = TextureFactory.createWaterTexture(context)
         fabricTex = TextureFactory.createFabricTexture(context)
+        armorTex = TextureFactory.createArmorTexture(context)
+        supplyCrateTex = TextureFactory.createSupplyCrateTexture(context)
         faceTex = TextureFactory.createFaceTexture(context)
         skinTex = TextureFactory.createSkinTexture(context)
         gunmetalTex = TextureFactory.createGunmetalTexture(context)
@@ -203,7 +211,7 @@ class GlWorldRenderer(
         asphaltTex = TextureFactory.createAsphaltTexture(context)
         containerTex = TextureFactory.createContainerTexture(context)
         buildingTex = TextureFactory.createBuildingTexture(context)
-        parachuteTex = TextureFactory.createParachuteTexture()
+        parachuteTex = TextureFactory.createParachuteTexture(context)
 
         val terrainStep = GameCatalog.MAP_SIZE / terrainChunkGrid
         for (cz in 0 until terrainChunkGrid) {
@@ -234,47 +242,61 @@ class GlWorldRenderer(
         stockMesh = MeshBuilder.rifleStock(0.34f)
         bootMesh = MeshBuilder.combatBoot()
         skyDomeMesh = MeshBuilder.skyDome(260f, 10, 24)
-        waterMesh = MeshBuilder.waterDisc(36f, 7f, 36)
+        waterMesh = MeshBuilder.waterDisc(36f, 7f, 48)
         grassMesh = MeshBuilder.grassCluster(1.12f, 0.92f)
-        treeTrunkMesh = MeshBuilder.cylinder(0.20f, 0.38f, 3.6f, 12, smoothSides = true)
+        treeTrunkMesh = MeshBuilder.cylinder(0.20f, 0.38f, 3.6f, 10, smoothSides = true)
         treeConeMesh = MeshBuilder.cone(1.8f, 4.4f, 8)
         mountainMesh = MeshBuilder.cone(1f, 1f, 7)
-        rockMesh = MeshBuilder.sculptedBoulder(1f, 7, 10)
-        cylMesh = MeshBuilder.cylinder(0.5f, 0.5f, 1f, 12, smoothSides = true)
-        smoothCylMesh = MeshBuilder.cylinder(0.5f, 0.5f, 1f, 16, smoothSides = true)
-        thighMesh = MeshBuilder.sculptedLimb(0.106f, 0.100f, 0.078f, 0.44f, stacks = 5, segments = 14)
-        shinMesh = MeshBuilder.sculptedLimb(0.078f, 0.074f, 0.055f, 0.43f, stacks = 5, segments = 14)
-        torsoMesh = MeshBuilder.sculptedTorso(0.52f, stacks = 8, sectors = 20)
-        armUpperMesh = MeshBuilder.sculptedLimb(0.070f, 0.068f, 0.056f, 0.30f, stacks = 4, segments = 12)
-        armForeMesh = MeshBuilder.sculptedLimb(0.056f, 0.055f, 0.043f, 0.26f, stacks = 4, segments = 12)
-        headMesh = MeshBuilder.anatomicalHead(0.142f, 20, 28)
-        helmetDomeMesh = MeshBuilder.sphere(0.168f, 12, 20, (Math.PI * 0.58).toFloat(), smoothNormals = true)
-        foliageSphereMesh = MeshBuilder.sphere(1.48f, 10, 14, smoothNormals = true)
-        shadowDiscMesh = MeshBuilder.disc(0.55f, 16)
-        openCylMesh = MeshBuilder.cylinder(1f, 1f, 65f, 40, openEnded = true)
-        sphereMesh = MeshBuilder.sphere(1f, 12, 16, smoothNormals = true)
-        parachuteMesh = MeshBuilder.sphere(2.35f, 8, 18, (Math.PI / 2.0).toFloat(), smoothNormals = true)
-        torusMesh = MeshBuilder.torus(0.7f, 0.05f, 6, 24)
-        ringMesh = MeshBuilder.ring(0.9f, 1.1f, 18)
+        rockMesh = MeshBuilder.sculptedBoulder(1f, 8, 12)
+        cylMesh = MeshBuilder.cylinder(0.5f, 0.5f, 1f, 10, smoothSides = true)
+        smoothCylMesh = MeshBuilder.cylinder(0.5f, 0.5f, 1f, 14, smoothSides = true)
+        thighMesh = MeshBuilder.sculptedLimb(0.106f, 0.100f, 0.078f, 0.44f, stacks = 5, segments = 12)
+        shinMesh = MeshBuilder.sculptedLimb(0.078f, 0.074f, 0.055f, 0.43f, stacks = 5, segments = 12)
+        torsoMesh = MeshBuilder.sculptedTorso(0.52f, stacks = 7, sectors = 16)
+        armUpperMesh = MeshBuilder.sculptedLimb(0.070f, 0.068f, 0.056f, 0.30f, stacks = 4, segments = 10)
+        armForeMesh = MeshBuilder.sculptedLimb(0.056f, 0.055f, 0.043f, 0.26f, stacks = 4, segments = 10)
+        headMesh = MeshBuilder.anatomicalHead(0.142f, 16, 22)
+        helmetDomeMesh = MeshBuilder.sphere(0.168f, 10, 16, (Math.PI * 0.58).toFloat(), smoothNormals = true)
+        foliageSphereMesh = MeshBuilder.sphere(1.48f, 8, 11, smoothNormals = true)
+        shadowDiscMesh = MeshBuilder.disc(0.55f, 14)
+        openCylMesh = MeshBuilder.cylinder(1f, 1f, 65f, 32, openEnded = true)
+        sphereMesh = MeshBuilder.sphere(1f, 10, 14, smoothNormals = true)
+        parachuteMesh = MeshBuilder.sphere(2.35f, 7, 14, (Math.PI / 2.0).toFloat(), smoothNormals = true)
+        torusMesh = MeshBuilder.torus(0.7f, 0.05f, 6, 20)
+        ringMesh = MeshBuilder.ring(0.9f, 1.1f, 16)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         viewWidth = width.coerceAtLeast(1)
         viewHeight = height.coerceAtLeast(1)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
+        if (lastBoostMode != fpsBoostMode || lastDispatchedScale < 0f) {
+            evaluateAdaptiveRenderScale(System.nanoTime(), 60, fpsCap.coerceIn(30, 360))
+        }
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        val cap = fpsCap.coerceIn(30, 360)
+        val desiredSwap = if (cap >= 90 || fpsBoostMode == 1) 0 else 1
+        if (desiredSwap != appliedSwapInterval) {
+            val dpy = EGL14.eglGetCurrentDisplay()
+            if (dpy != EGL14.EGL_NO_DISPLAY && EGL14.eglSwapInterval(dpy, desiredSwap)) {
+                appliedSwapInterval = desiredSwap
+            }
+        }
+
         val nowNs = System.nanoTime()
-        val cap = fpsCap.coerceIn(30, 120)
-        if (cap < 90) {
+        if (cap < 360) {
             val minFrameNs = 1_000_000_000L / cap
             val elapsedNs = nowNs - lastFrameNs
-            val sleepMs = (minFrameNs - elapsedNs) / 1_000_000L
-            if (sleepMs >= 2L) {
-                try {
-                    Thread.sleep(sleepMs.coerceAtMost(16L))
-                } catch (_: InterruptedException) {}
+            val remainNs = minFrameNs - elapsedNs
+            if (remainNs > 2_200_000L) {
+                val sleepMs = (remainNs / 1_000_000L) - 1L
+                if (sleepMs >= 1L) {
+                    try {
+                        Thread.sleep(sleepMs.coerceAtMost(18L))
+                    } catch (_: InterruptedException) {}
+                }
             }
         }
         val frameNow = System.nanoTime()
@@ -284,7 +306,7 @@ class GlWorldRenderer(
         fpsCount++
         val fpsElapsed = frameNow - fpsWindowStartNs
         if (fpsElapsed >= 350_000_000L) {
-            val measuredFps = ((fpsCount * 1_000_000_000.0) / fpsElapsed).toInt().coerceIn(1, 240)
+            val measuredFps = ((fpsCount * 1_000_000_000.0) / fpsElapsed).toInt().coerceIn(1, 360)
             sim.updateFps(measuredFps)
             evaluateAdaptiveRenderScale(frameNow, measuredFps, cap)
             fpsCount = 0
@@ -306,24 +328,25 @@ class GlWorldRenderer(
             lastBoostMode = mode
             currentRenderScale = when (mode) {
                 2 -> 1.0f
-                1 -> 0.56f
-                else -> 0.74f
+                1 -> 0.48f
+                else -> if (cap >= 90) 0.56f else 0.70f
             }
             dispatchScaleIfNeeded(force = true)
             lastScaleEvalNs = nowNs
             return
         }
         if (mode == 2) return
-        if (nowNs - lastScaleEvalNs < 1_050_000_000L) return
+        if (nowNs - lastScaleEvalNs < 340_000_000L) return
         lastScaleEvalNs = nowNs
 
-        val minScale = if (mode == 1) 0.44f else 0.50f
-        val maxScale = if (mode == 1) 0.76f else 0.92f
+        val minScale = if (mode == 1) 0.38f else 0.42f
+        val maxScale = if (mode == 1) 0.70f else 0.88f
         val target = cap.toFloat()
-        if (measuredFps < target * 0.82f && currentRenderScale > minScale) {
-            currentRenderScale = (currentRenderScale - 0.06f).coerceAtLeast(minScale)
+        if (measuredFps < target * 0.90f && currentRenderScale > minScale) {
+            val stepDown = if (measuredFps < target * 0.65f) 0.10f else 0.06f
+            currentRenderScale = (currentRenderScale - stepDown).coerceAtLeast(minScale)
             dispatchScaleIfNeeded(force = false)
-        } else if (measuredFps >= target * 0.96f && currentRenderScale < maxScale) {
+        } else if (measuredFps >= target * 0.97f && currentRenderScale < maxScale) {
             currentRenderScale = (currentRenderScale + 0.04f).coerceAtMost(maxScale)
             dispatchScaleIfNeeded(force = false)
         }
@@ -568,10 +591,10 @@ class GlWorldRenderer(
                     Matrix.rotateM(modelMatrix, 0, Math.toDegrees(o.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
                     drawMesh(treeTrunkMesh, modelMatrix, mapCfg.treeTrunkHex, texId = barkTex, specular = 0.08f)
 
-                    Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, o.x, o.y + 4.35f, o.z)
-                    drawMesh(foliageSphereMesh, modelMatrix, "#ffffff", texId = canopyTextures[mapIdx], specular = 0.06f)
-                    if (dSq < 68f * 68f) {
+                    if (dSq < 22f * 22f) {
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, o.x, o.y + 4.35f, o.z)
+                        drawMesh(foliageSphereMesh, modelMatrix, "#ffffff", texId = canopyTextures[mapIdx], specular = 0.06f)
                         Matrix.setIdentityM(modelMatrix, 0)
                         Matrix.translateM(modelMatrix, 0, o.x + 0.54f, o.y + 5.35f, o.z - 0.36f)
                         Matrix.scaleM(modelMatrix, 0, 0.78f, 0.80f, 0.78f)
@@ -579,6 +602,11 @@ class GlWorldRenderer(
                         Matrix.setIdentityM(modelMatrix, 0)
                         Matrix.translateM(modelMatrix, 0, o.x - 0.52f, o.y + 4.82f, o.z + 0.44f)
                         Matrix.scaleM(modelMatrix, 0, 0.68f, 0.70f, 0.68f)
+                        drawMesh(foliageSphereMesh, modelMatrix, "#ffffff", texId = canopyTextures[mapIdx], specular = 0.06f)
+                    } else {
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, o.x, o.y + 4.65f, o.z)
+                        Matrix.scaleM(modelMatrix, 0, 1.15f, 1.08f, 1.15f)
                         drawMesh(foliageSphereMesh, modelMatrix, "#ffffff", texId = canopyTextures[mapIdx], specular = 0.06f)
                     }
                 }
@@ -602,17 +630,26 @@ class GlWorldRenderer(
                     Matrix.scaleM(modelMatrix, 0, o.width + 0.55f, 0.44f, o.width + 0.55f)
                     drawMesh(boxMesh, modelMatrix, "#4a453e", texId = rockTex, specular = 0.14f)
 
-                    if (dSq < 82f * 82f) {
+                    if (dSq < 46f * 46f) {
                         Matrix.setIdentityM(modelMatrix, 0)
                         Matrix.translateM(modelMatrix, 0, o.x, o.y + 0.24f, o.z)
                         Matrix.scaleM(modelMatrix, 0, o.width + 0.28f, 0.48f, o.width + 0.28f)
                         drawMesh(boxMesh, modelMatrix, "#48453f", texId = rockTex, specular = 0.10f)
 
+                        // Dark reflective window bands & floor trim for realistic PUBG compounds
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, o.x, o.y, o.z)
+                        val hw = o.width * 0.5f + 0.03f
+                        val winBandW = (o.width * 0.58f).coerceAtLeast(1.8f)
+                        drawBox(modelMatrix, -hw, 2.15f, 0f, 0.08f, 0.85f, winBandW, "#1c2a36", specular = 0.85f)
+                        drawBox(modelMatrix, hw, 2.15f, 0f, 0.08f, 0.85f, winBandW, "#1c2a36", specular = 0.85f)
+                        drawBox(modelMatrix, 0f, 2.15f, -hw, winBandW, 0.85f, 0.08f, "#1c2a36", specular = 0.85f)
+
                         if (o.h >= 5.5f) {
-                            Matrix.setIdentityM(modelMatrix, 0)
-                            Matrix.translateM(modelMatrix, 0, o.x, o.y + o.h * 0.52f, o.z)
-                            Matrix.scaleM(modelMatrix, 0, o.width + 0.22f, 0.20f, o.width + 0.22f)
-                            drawMesh(boxMesh, modelMatrix, "#5b5750", specular = 0.12f)
+                            drawBox(modelMatrix, 0f, o.h * 0.52f, 0f, o.width + 0.22f, 0.20f, o.width + 0.22f, "#5b5750", specular = 0.12f)
+                            val upperY = o.h * 0.75f
+                            drawBox(modelMatrix, 0f, upperY, hw, winBandW, 0.85f, 0.08f, "#1c2a36", specular = 0.85f)
+                            drawBox(modelMatrix, -hw, upperY, 0f, 0.08f, 0.85f, winBandW, "#1c2a36", specular = 0.85f)
                         }
                         if (graphicsQuality >= 1) {
                             Matrix.setIdentityM(modelMatrix, 0)
@@ -637,7 +674,7 @@ class GlWorldRenderer(
                     Matrix.translateM(modelMatrix, 0, o.x, o.y + o.h * 0.5f, o.z)
                     Matrix.rotateM(modelMatrix, 0, Math.toDegrees(o.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
                     drawBox(modelMatrix, 0f, 0f, 0f, o.width, o.h, 2.55f, o.colorHex, texId = containerTex, specular = 0.36f)
-                    if (dSq < 75f * 75f) {
+                    if (dSq < 42f * 42f) {
                         drawBox(modelMatrix, 0f, o.h * 0.5f + 0.06f, 0f, o.width + 0.08f, 0.12f, 2.65f, "#2b2f33", specular = 0.42f)
                         drawBox(modelMatrix, o.width * 0.5f + 0.02f, 0f, 0f, 0.06f, o.h * 0.86f, 2.25f, "#202427", specular = 0.45f)
                     }
@@ -649,7 +686,7 @@ class GlWorldRenderer(
                     Matrix.translateM(modelMatrix, 0, o.x, o.y, o.z)
                     Matrix.rotateM(modelMatrix, 0, Math.toDegrees(o.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
                     drawBox(modelMatrix, 0f, 0.42f, 0f, o.width, 0.82f, 0.88f, o.colorHex, texId = fabricTex, specular = 0.08f)
-                    if (dSq < 65f * 65f) {
+                    if (dSq < 38f * 38f) {
                         drawBox(modelMatrix, -o.width * 0.24f, 0.96f, 0f, o.width * 0.42f, 0.34f, 0.72f, "#9a8662", texId = fabricTex)
                         drawBox(modelMatrix, o.width * 0.24f, 0.96f, 0f, o.width * 0.42f, 0.34f, 0.72f, "#887654", texId = fabricTex)
                     }
@@ -679,16 +716,19 @@ class GlWorldRenderer(
         for (ci in 0 until renderSnap.carCount) {
             val car = renderSnap.cars[ci]
             if (!isInView(car.x, car.z, 6f, objDistSq)) continue
-            val cy = TerrainField.heightAt(car.x, car.z, mapIdx)
-            val sinY = sin(car.yaw)
-            val cosY = cos(car.yaw)
-            val hFront = TerrainField.heightAt(car.x + sinY * 1.4f, car.z + cosY * 1.4f, mapIdx)
-            val hBack = TerrainField.heightAt(car.x - sinY * 1.4f, car.z - cosY * 1.4f, mapIdx)
-            val carPitch = Math.toDegrees(atan2((hBack - hFront).toDouble(), 2.8)).toFloat()
+            val cy = car.groundY
+            val cdSq = (car.x - px) * (car.x - px) + (car.z - pz) * (car.z - pz)
+            val carPitch = if (cdSq < 55f * 55f) {
+                val sinY = sin(car.yaw)
+                val cosY = cos(car.yaw)
+                val hFront = TerrainField.heightAt(car.x + sinY * 1.4f, car.z + cosY * 1.4f, mapIdx)
+                val hBack = TerrainField.heightAt(car.x - sinY * 1.4f, car.z - cosY * 1.4f, mapIdx)
+                Math.toDegrees(atan2((hBack - hFront).toDouble(), 2.8)).toFloat()
+            } else 0f
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, car.x, cy, car.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-            Matrix.rotateM(modelMatrix, 0, carPitch, 1f, 0f, 0f)
+            if (carPitch != 0f) Matrix.rotateM(modelMatrix, 0, carPitch, 1f, 0f, 0f)
             drawCar(modelMatrix, car.colorHex)
         }
 
@@ -708,16 +748,17 @@ class GlWorldRenderer(
         }
 
         // Loot Items
+        val lootMaxSq = if (graphicsQuality <= 1) 44f * 44f else 56f * 56f
         for (li in 0 until renderSnap.lootCount) {
             val l = renderSnap.loot[li]
-            if (!isInView(l.x, l.z, 3f, 75f * 75f)) continue
+            if (!isInView(l.x, l.z, 3f, lootMaxSq)) continue
             val ldSq = (l.x - px) * (l.x - px) + (l.z - pz) * (l.z - pz)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, l.x, l.groundY, l.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(l.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
             when {
                 l.kind >= 0 -> {
-                    if (ldSq <= 26f * 26f) {
+                    if (ldSq <= 13f * 13f) {
                         Matrix.setIdentityM(tmpLocal, 0)
                         Matrix.translateM(tmpLocal, 0, 0f, 0.14f, 0f)
                         Matrix.rotateM(tmpLocal, 0, 90f, 0f, 0f, 1f)
@@ -726,7 +767,8 @@ class GlWorldRenderer(
                         drawDetailedGunAtLocal(tmpGunRoot, l.kind, null, 0f, timeSec, false)
                     } else {
                         val wCol = GameCatalog.WEAPONS[l.kind].colorHex
-                        drawChamfer(modelMatrix, 0f, 0.14f, 0f, 0.12f, 0.12f, 0.72f, wCol, texId = gunmetalTex, specular = 0.5f)
+                        drawChamfer(modelMatrix, 0f, 0.14f, 0f, 0.11f, 0.11f, 0.72f, wCol, texId = gunmetalTex, specular = 0.5f)
+                        drawChamfer(modelMatrix, 0f, 0.14f, 0.36f, 0.06f, 0.06f, 0.24f, "#2a2e32", texId = gunmetalTex, specular = 0.6f)
                     }
                 }
                 l.kind == -1 -> {
@@ -745,18 +787,18 @@ class GlWorldRenderer(
                 }
                 l.kind == -5 -> drawDeathCrate(modelMatrix, timeSec)
                 l.kind == -6 -> {
-                    val col = when (l.storedWeaponId) { 3 -> "#24282c"; 2 -> "#4c5a3e"; else -> "#5e6468" }
+                    val col = when (l.storedWeaponId) { 3 -> "#9fa6ac"; 2 -> "#8d9c7e"; else -> "#98a0a6" }
                     Matrix.translateM(modelMatrix, 0, 0f, 0.08f, 0f)
                     Matrix.scaleM(modelMatrix, 0, 1.4f, 1.4f, 1.4f)
-                    drawMesh(helmetDomeMesh, modelMatrix, col, texId = fabricTex, specular = 0.45f)
+                    drawMesh(helmetDomeMesh, modelMatrix, col, texId = armorTex, specular = 0.48f)
                 }
                 l.kind == -7 -> {
-                    val col = when (l.storedWeaponId) { 3 -> "#22262a"; 2 -> "#384430"; else -> "#4d5256" }
-                    drawChamfer(modelMatrix, 0f, 0.18f, 0f, 0.56f, 0.26f, 0.44f, col, texId = fabricTex, specular = 0.25f)
+                    val col = when (l.storedWeaponId) { 3 -> "#a4abb0"; 2 -> "#96a68a"; else -> "#9fa6ac" }
+                    drawChamfer(modelMatrix, 0f, 0.18f, 0f, 0.56f, 0.26f, 0.44f, col, texId = armorTex, specular = 0.32f)
                 }
                 l.kind == -8 -> {
-                    val col = when (l.storedWeaponId) { 3 -> "#31362a"; 2 -> "#49543d"; else -> "#615b48" }
-                    drawChamfer(modelMatrix, 0f, 0.22f, 0f, 0.46f, 0.36f, 0.30f, col, texId = fabricTex)
+                    val col = when (l.storedWeaponId) { 3 -> "#8b9282"; 2 -> "#9ca690"; else -> "#ada48c" }
+                    drawChamfer(modelMatrix, 0f, 0.22f, 0f, 0.46f, 0.36f, 0.30f, col, texId = armorTex, specular = 0.22f)
                 }
                 l.kind == -9 -> {
                     drawCylX(modelMatrix, 0f, 0.18f, 0f, 0.16f, 0.42f, "#1d2024")
@@ -851,7 +893,7 @@ class GlWorldRenderer(
             val b = renderSnap.bots[bi]
             if (!isInView(b.x, b.z, 3f, objDistSq)) continue
             val bdSq = (b.x - px) * (b.x - px) + (b.z - pz) * (b.z - pz)
-            val bGround = TerrainField.heightAt(b.x, b.z, mapIdx)
+            val bGround = if (b.freefalling) TerrainField.heightAt(b.x, b.z, mapIdx) else b.y
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
@@ -867,7 +909,7 @@ class GlWorldRenderer(
                 leanAmount = 0f,
                 reloading = b.reloading,
                 airborne = !b.freefalling && (b.y - bGround) > 0.25f,
-                crouching = false,
+                crouching = b.crouching,
                 prone = false,
                 aiming = false,
                 kick = b.kick,
@@ -878,7 +920,7 @@ class GlWorldRenderer(
                 isLobby = false,
                 landingDip = b.landingDip,
                 hitFlinch = b.hitFlinch,
-                simplified = bdSq > 55f * 55f
+                simplified = bdSq > 22f * 22f
             )
         }
 
@@ -915,7 +957,7 @@ class GlWorldRenderer(
                 altitude = rpAlt,
                 timeSec = timeSec,
                 isLobby = false,
-                simplified = rpdSq > 60f * 60f
+                simplified = rpdSq > 28f * 28f
             )
         }
 
@@ -928,20 +970,20 @@ class GlWorldRenderer(
             Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
             Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
-            Matrix.scaleM(modelMatrix, 0, 0.078f, 0.078f, 2.0f)
-            drawMesh(boxMesh, modelMatrix, "#ffcb47", emissiveHex = "#ff8811")
+            Matrix.scaleM(modelMatrix, 0, 0.082f, 0.082f, 2.35f)
+            drawMesh(boxMesh, modelMatrix, "#ffda55", emissiveHex = "#ff8811")
 
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
             Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
-            Matrix.scaleM(modelMatrix, 0, 0.038f, 0.038f, 1.25f)
-            drawMesh(boxMesh, modelMatrix, "#ffffff", emissiveHex = "#fff4a8")
+            Matrix.scaleM(modelMatrix, 0, 0.040f, 0.040f, 1.45f)
+            drawMesh(boxMesh, modelMatrix, "#ffffff", emissiveHex = "#fff8c4")
         }
         for (pi in 0 until renderSnap.particleCount) {
             val p = renderSnap.particles[pi]
             if (p.kind != 0) continue
-            if (abs(p.x - px) > 75f || abs(p.z - pz) > 75f) continue
+            if (abs(p.x - px) > 24f || abs(p.z - pz) > 24f) continue
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
             Matrix.rotateM(modelMatrix, 0, p.age * 880f, 0.7f, 1f, 0.4f)
@@ -957,13 +999,17 @@ class GlWorldRenderer(
         }
 
         // 2. ALPHA-CUTOUT FOLIAGE PASS (only grass & shrubs pay alpha discard cost!)
-        if (renderSnap.grassGeneration != builtGrassGeneration || mapIdx != builtGrassMapIdx) {
-            rebuildGrassChunks(mapIdx, renderSnap.grassGeneration)
+        val perfLowGrass = fpsBoostMode == 1 || fpsCap >= 90
+        if (renderSnap.grassGeneration != builtGrassGeneration || mapIdx != builtGrassMapIdx || perfLowGrass != builtGrassPerfLow) {
+            rebuildGrassChunks(mapIdx, renderSnap.grassGeneration, perfLowGrass)
         }
-        val grassRangeSq = when (graphicsQuality) {
-            0 -> 66f * 66f
-            1 -> 86f * 86f
-            else -> 108f * 108f
+        val grassRangeSq = if (fpsBoostMode == 1) {
+            46f * 46f
+        } else when (graphicsQuality) {
+            0 -> 44f * 44f
+            1 -> 58f * 58f
+            2 -> 72f * 72f
+            else -> 86f * 86f
         }
         val grassTex = grassTuftTextures[mapIdx]
         useShader(alphaShader, sr, sg, sb, fogNear, fogFar, renderSnap.camX, renderSnap.camY, renderSnap.camZ, timeSec, 0.16f)
@@ -977,7 +1023,7 @@ class GlWorldRenderer(
             val o = obsList[oi]
             if (o.kind != 6) continue
             val dSq = (o.x - px) * (o.x - px) + (o.z - pz) * (o.z - pz)
-            if (dSq > 78f * 78f || !isInView(o.x, o.z, o.r + 3f, 78f * 78f)) continue
+            if (dSq > 64f * 64f || !isInView(o.x, o.z, o.r + 3f, 64f * 64f)) continue
             val wind = sin(timeSec * 1.9f + o.x * 0.2f) * 4.5f
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, o.x, o.y - 0.05f, o.z)
@@ -993,35 +1039,44 @@ class GlWorldRenderer(
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
 
-        // Realistic shimmering water lake with caustic ripple UV scroll
+        // Sandy shoreline rim & shimmering water lake with caustic ripple UV scroll
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 210f, TerrainField.WATER_LEVEL - 0.14f, 88f)
+        Matrix.scaleM(modelMatrix, 0, 69f, 1f, 69f)
+        drawMesh(shadowDiscMesh, modelMatrix, if (mapIdx == 2) "#7c868e" else "#9e8d68", alpha = 0.55f)
+
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, 210f, TerrainField.WATER_LEVEL + sin(timeSec * 1.4f) * 0.02f, 88f)
         drawMesh(
             waterMesh,
             modelMatrix,
             if (mapIdx == 2) "#74b8d6" else "#5caac8",
-            alpha = 0.80f,
+            alpha = 0.82f,
             texId = waterTex,
             uvOffsetX = (timeSec * 0.022f) % 1f,
             specular = 0.96f
         )
 
         if (!hidePlayerMesh && (renderSnap.py - pGround) < 12f) {
-            drawShadowDisc(px, pz, renderSnap.py, mapIdx, if (renderSnap.pProne) 1.5f else 0.95f)
+            drawShadowDisc(px, pz, renderSnap.py, pGround, if (renderSnap.pProne) 1.5f else 0.95f)
         }
         for (bi in 0 until renderSnap.botCount) {
             val b = renderSnap.bots[bi]
-            if (abs(b.x - px) < 90f && abs(b.z - pz) < 90f) {
-                val bGround = TerrainField.heightAt(b.x, b.z, mapIdx)
-                if (b.y - bGround < 12f) drawShadowDisc(b.x, b.z, b.y, mapIdx, 0.9f)
+            if (abs(b.x - px) < 42f && abs(b.z - pz) < 42f) {
+                if (!b.freefalling) {
+                    drawShadowDisc(b.x, b.z, b.y, b.y, 0.9f)
+                } else {
+                    val bGround = TerrainField.heightAt(b.x, b.z, mapIdx)
+                    if (b.y - bGround < 12f) drawShadowDisc(b.x, b.z, b.y, bGround, 0.9f)
+                }
             }
         }
         for (ri in 0 until renderSnap.remoteCount) {
             val rp = renderSnap.remotes[ri]
-            if (abs(rp.x - px) < 90f && abs(rp.z - pz) < 90f) {
+            if (abs(rp.x - px) < 48f && abs(rp.z - pz) < 48f) {
                 val rpGround = TerrainField.heightAt(rp.x, rp.z, mapIdx)
                 if (rp.y - rpGround < 12f) {
-                    drawShadowDisc(rp.x, rp.z, rp.y, mapIdx, 0.95f)
+                    drawShadowDisc(rp.x, rp.z, rp.y, rpGround, 0.95f)
                     Matrix.setIdentityM(modelMatrix, 0)
                     Matrix.translateM(modelMatrix, 0, rp.x, rpGround + 0.05f, rp.z)
                     Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
@@ -1032,10 +1087,9 @@ class GlWorldRenderer(
         }
         for (ci in 0 until renderSnap.carCount) {
             val car = renderSnap.cars[ci]
-            if (abs(car.x - px) < 90f && abs(car.z - pz) < 90f) {
-                val cy = TerrainField.heightAt(car.x, car.z, mapIdx)
+            if (abs(car.x - px) < 55f && abs(car.z - pz) < 55f) {
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, car.x, cy + 0.03f, car.z)
+                Matrix.translateM(modelMatrix, 0, car.x, car.groundY + 0.03f, car.z)
                 Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
                 Matrix.scaleM(modelMatrix, 0, 2.4f, 1f, 4.2f)
                 drawMesh(shadowDiscMesh, modelMatrix, "#000000", alpha = 0.42f)
@@ -1048,6 +1102,26 @@ class GlWorldRenderer(
             Matrix.translateM(modelMatrix, 0, renderSnap.dropX, renderSnap.dropY + 9f, renderSnap.dropZ)
             Matrix.scaleM(modelMatrix, 0, 0.78f * pulse, 18f, 0.78f * pulse)
             drawMesh(smoothCylMesh, modelMatrix, "#ff3322", alpha = 0.38f, emissiveHex = "#cc2211")
+        }
+
+        // Tactical Grenade Blast / Smoke Warning Rings on Ground
+        for (gi in 0 until renderSnap.grenadeCount) {
+            val g = renderSnap.grenades[gi]
+            if (abs(g.x - px) > 45f || abs(g.z - pz) > 45f) continue
+            val gGround = TerrainField.heightAt(g.x, g.z, mapIdx)
+            val isSmoke = g.colorHex == "#8b9aa3"
+            val pulse = 1.45f + 0.48f * abs(sin(timeSec * 10f))
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, g.x, gGround + 0.07f, g.z)
+            Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, pulse, pulse, 1f)
+            drawMesh(
+                ringMesh,
+                modelMatrix,
+                if (isSmoke) "#9fd6f0" else "#ff3322",
+                alpha = 0.68f,
+                emissiveHex = if (isSmoke) "#5599bb" else "#dd2211"
+            )
         }
 
         for (ei in 0 until renderSnap.explosionCount) {
@@ -1128,7 +1202,7 @@ class GlWorldRenderer(
 
         for (li in 0 until renderSnap.lootCount) {
             val l = renderSnap.loot[li]
-            if (!isInView(l.x, l.z, 2f, 58f * 58f)) continue
+            if (!isInView(l.x, l.z, 2f, 38f * 38f)) continue
             val ly = l.groundY
             when {
                 l.kind >= 0 -> {
@@ -1172,9 +1246,10 @@ class GlWorldRenderer(
         GLES20.glDisable(GLES20.GL_BLEND)
     }
 
-    private fun rebuildGrassChunks(mapIdx: Int, grassGen: Int) {
+    private fun rebuildGrassChunks(mapIdx: Int, grassGen: Int, perfLowGrass: Boolean) {
         builtGrassGeneration = grassGen
         builtGrassMapIdx = mapIdx
+        builtGrassPerfLow = perfLowGrass
         for (i in 0 until 36) {
             val old = grassChunkMeshes[i]
             if (old != null && old.vboId > 0) {
@@ -1192,9 +1267,9 @@ class GlWorldRenderer(
             val gz = (g.z / stepSize).toInt().coerceIn(0, grassChunkGrid - 1)
             buckets[gz * grassChunkGrid + gx].add(g)
         }
-        val keepFraction = when (graphicsQuality) {
-            0 -> 3
-            1 -> 2
+        val keepFraction = when {
+            graphicsQuality == 0 -> 3
+            perfLowGrass || graphicsQuality == 1 -> 2
             else -> 1
         }
         for (gz in 0 until grassChunkGrid) {
@@ -1211,8 +1286,7 @@ class GlWorldRenderer(
         }
     }
 
-    private fun drawShadowDisc(x: Float, z: Float, yWorld: Float, mapIdx: Int, scale: Float) {
-        val groundY = TerrainField.heightAt(x, z, mapIdx)
+    private fun drawShadowDisc(x: Float, z: Float, yWorld: Float, groundY: Float, scale: Float) {
         val alt = (yWorld - groundY).coerceAtLeast(0f)
         val fade = (1f - alt / 12f).coerceIn(0f, 1f)
         if (fade <= 0.02f) return
@@ -1270,8 +1344,8 @@ class GlWorldRenderer(
     }
 
     private fun drawSupplyDrop(base: FloatArray, withParachute: Boolean, timeSec: Float) {
-        drawChamfer(base, 0f, 0.55f, 0f, 1.32f, 1.12f, 1.32f, "#c83228", texId = fabricTex, specular = 0.18f)
-        drawChamfer(base, 0f, 1.14f, 0f, 1.40f, 0.16f, 1.40f, "#2255aa", texId = suvMetalTex, specular = 0.38f)
+        drawChamfer(base, 0f, 0.55f, 0f, 1.32f, 1.12f, 1.32f, "#f2d6ce", texId = supplyCrateTex, specular = 0.28f)
+        drawChamfer(base, 0f, 1.14f, 0f, 1.40f, 0.16f, 1.40f, "#2255aa", texId = suvMetalTex, specular = 0.42f)
         drawChamfer(base, 0f, 0.55f, 0.67f, 0.92f, 0.72f, 0.07f, "#2255aa", texId = suvMetalTex)
         drawChamfer(base, 0f, 1.24f, 0f, 0.45f, 0.08f, 0.45f, "#ffd24a", emissive = true)
         if (withParachute) {
@@ -1374,7 +1448,8 @@ class GlWorldRenderer(
                 Matrix.rotateM(vm, 0, 16f * cantMix, 0f, 0f, 1f)
             }
             if (kick > 0.005f) {
-                Matrix.rotateM(vm, 0, -kick * 24f, 1f, 0f, 0f)
+                Matrix.rotateM(vm, 0, -kick * 26f, 1f, 0f, 0f)
+                Matrix.rotateM(vm, 0, -kick * 11f, 0f, 0f, 1f)
             }
         }
 
@@ -1519,27 +1594,27 @@ class GlWorldRenderer(
 
         if (vestLevel > 0) {
             val vestCol = when (vestLevel) {
-                3 -> "#222629"
-                2 -> "#2c3428"
-                else -> "#474c52"
+                3 -> "#8f969c"
+                2 -> "#96a68c"
+                else -> "#a6adb2"
             }
             Matrix.setIdentityM(tmpVestLocal, 0)
             Matrix.translateM(tmpVestLocal, 0, 0f, 0.27f, 0.005f)
             val vScale = if (vestLevel >= 3) 1.07f else 1.0f
             Matrix.scaleM(tmpVestLocal, 0, 0.42f * vScale, 0.37f, 0.29f * vScale)
             Matrix.multiplyMM(childMatrix, 0, torsoMat, 0, tmpVestLocal, 0)
-            drawMesh(smoothCylMesh, childMatrix, vestCol, texId = fabricTex, specular = 0.22f)
+            drawMesh(smoothCylMesh, childMatrix, vestCol, texId = armorTex, specular = 0.32f)
             if (!simplified) {
-                drawChamfer(torsoMat, -0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#1e221b", texId = fabricTex)
-                drawChamfer(torsoMat, 0.0f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#1e221b", texId = fabricTex)
-                drawChamfer(torsoMat, 0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#1e221b", texId = fabricTex)
+                drawChamfer(torsoMat, -0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#7a8274", texId = armorTex)
+                drawChamfer(torsoMat, 0.0f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#7a8274", texId = armorTex)
+                drawChamfer(torsoMat, 0.105f, 0.22f, 0.155f, 0.075f, 0.145f, 0.048f, "#7a8274", texId = armorTex)
                 if (vestLevel >= 2) {
                     drawChamfer(torsoMat, -0.155f, 0.41f, 0.14f, 0.05f, 0.085f, 0.032f, "#1a1d1f", texId = gunmetalTex)
                     drawChamfer(torsoMat, -0.165f, 0.50f, 0.14f, 0.012f, 0.11f, 0.012f, "#111315")
                 }
                 if (vestLevel >= 3) {
-                    drawChamfer(torsoMat, -0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22", texId = gunmetalTex)
-                    drawChamfer(torsoMat, 0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22", texId = gunmetalTex)
+                    drawChamfer(torsoMat, -0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22", texId = armorTex, specular = 0.38f)
+                    drawChamfer(torsoMat, 0.15f, 0.47f, 0f, 0.11f, 0.06f, 0.27f, "#1b1e22", texId = armorTex, specular = 0.38f)
                 }
             }
         }
@@ -1549,10 +1624,10 @@ class GlWorldRenderer(
             val packLv = if (decorations.contains("pack")) 3 else backpackLevel.coerceIn(1, 3)
             val packW = when (packLv) { 3 -> 0.36f; 2 -> 0.31f; else -> 0.25f }
             val packH = when (packLv) { 3 -> 0.45f; 2 -> 0.38f; else -> 0.30f }
-            val packCol = if (decorations.contains("pack")) colorB else when (packLv) { 3 -> "#2f352a"; 2 -> "#454e3c"; else -> "#615b48" }
-            drawChamfer(torsoMat, 0f, 0.28f, -0.20f, packW, packH, 0.18f, packCol, texId = fabricTex)
+            val packCol = if (decorations.contains("pack")) colorB else when (packLv) { 3 -> "#848e7a"; 2 -> "#9aa68e"; else -> "#aea68e" }
+            drawChamfer(torsoMat, 0f, 0.28f, -0.20f, packW, packH, 0.18f, packCol, texId = armorTex, specular = 0.24f)
             if (!simplified && packLv >= 2) {
-                drawChamfer(torsoMat, 0f, 0.48f, -0.20f, packW * 0.85f, 0.09f, 0.14f, "#262a21", texId = fabricTex)
+                drawChamfer(torsoMat, 0f, 0.48f, -0.20f, packW * 0.85f, 0.09f, 0.14f, "#646c5c", texId = armorTex)
             }
         }
 
@@ -1594,15 +1669,15 @@ class GlWorldRenderer(
         val hasHeadOverride = decorations.contains("hat") || decorations.contains("crown")
         if (!hasHeadOverride && helmetLevel > 0) {
             val hCol = when (helmetLevel) {
-                3 -> "#2c3034"
+                3 -> "#8a9096"
                 2 -> colorB
-                else -> "#545d63"
+                else -> "#9ea8b0"
             }
             Matrix.setIdentityM(tmpLocal, 0)
             Matrix.translateM(tmpLocal, 0, 0f, 0.238f, -0.012f)
             Matrix.scaleM(tmpLocal, 0, 0.96f, 0.94f, 1.05f)
             Matrix.multiplyMM(childMatrix, 0, headAnchor, 0, tmpLocal, 0)
-            drawMesh(helmetDomeMesh, childMatrix, hCol, texId = fabricTex, specular = 0.36f)
+            drawMesh(helmetDomeMesh, childMatrix, hCol, texId = armorTex, specular = 0.42f)
 
             if (!simplified) {
                 drawChamfer(headAnchor, -0.144f, 0.195f, -0.01f, 0.032f, 0.092f, 0.115f, "#232824", texId = gunmetalTex, specular = 0.4f)
@@ -2249,10 +2324,10 @@ class GlWorldRenderer(
                 float ndoth = max(dot(n, halfVec), 0.0);
                 float s2 = ndoth * ndoth;
                 float s4 = s2 * s2;
-                float s16 = s4 * s4 * s4 * s4;
-                float spec = s16 * (uSpecular * 0.85 + 0.03);
+                float s8 = s4 * s4;
+                float spec = s8 * (uSpecular * 0.78 + 0.03);
                 float omv = 1.0 - max(dot(n, viewDir), 0.0);
-                float rim = omv * omv * omv * 0.16;
+                float rim = omv * omv * omv * 0.14;
                 vec3 hemi = mix(vec3(0.35, 0.37, 0.42), vec3(0.90, 0.87, 0.80), n.y * 0.5 + 0.5);
                 vec3 baseCol = uColor.rgb * tex.rgb;
                 vec3 sunWarm = vec3(1.0, 0.94, 0.84) * sun;

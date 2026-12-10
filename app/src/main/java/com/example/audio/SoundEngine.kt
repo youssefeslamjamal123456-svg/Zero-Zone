@@ -26,6 +26,7 @@ object SfxType {
     const val FLESH_HIT = 14
     const val FOOTSTEP = 15
     const val EMPTY_CLICK = 16
+    const val KILL_CONFIRM = 17
 }
 
 class SoundEngine {
@@ -33,7 +34,7 @@ class SoundEngine {
     var enabled: Boolean = true
 
     private val executor = Executors.newFixedThreadPool(4)
-    private val sampleRate = 22050
+    private val sampleRate = 44100
     private val clips: Map<Int, ShortArray> by lazy { buildAllClips() }
 
     fun play(type: Int, volume: Float = 0.72f) {
@@ -95,7 +96,8 @@ class SoundEngine {
         SfxType.BULLET_IMPACT to synthImpact(durSec = 0.09f, pitch = 920f, decay = 34f),
         SfxType.FLESH_HIT to synthImpact(durSec = 0.08f, pitch = 210f, decay = 36f),
         SfxType.FOOTSTEP to synthFootstep(),
-        SfxType.EMPTY_CLICK to synthTone(durSec = 0.045f, freq = 1450f, decay = 65f, noiseMix = 0.45f)
+        SfxType.EMPTY_CLICK to synthTone(durSec = 0.045f, freq = 1450f, decay = 65f, noiseMix = 0.45f),
+        SfxType.KILL_CONFIRM to synthKillConfirm()
     )
 
     private fun synthGunshot(durSec: Float, pitchStart: Float, decay: Float, punch: Float, crack: Float): ShortArray {
@@ -197,6 +199,23 @@ class SoundEngine {
             lp = lp * 0.84f + (rng.nextFloat() * 2f - 1f) * 0.16f
             val sample = ((sub * 0.65f + lp * 0.90f) * env + (rng.nextFloat() * 2f - 1f) * 0.4f * shock).coerceIn(-1f, 1f)
             out[i] = (sample * Short.MAX_VALUE * 0.92f).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthKillConfirm(): ShortArray {
+        val count = (sampleRate * 0.24f).toInt()
+        val out = ShortArray(count)
+        for (i in 0 until count) {
+            val t = i.toFloat() / sampleRate
+            val chime1 = if (t < 0.11f) sin(2.0 * PI * 1175.0 * t).toFloat() * exp(-t * 28f) else 0f
+            val chime2 = if (t >= 0.065f) {
+                val dt2 = t - 0.065f
+                (sin(2.0 * PI * 1568.0 * dt2).toFloat() * 0.7f + sin(2.0 * PI * 2349.0 * dt2).toFloat() * 0.35f) * exp(-dt2 * 16f)
+            } else 0f
+            val thump = sin(2.0 * PI * 145.0 * t).toFloat() * exp(-t * 42f) * 0.35f
+            val sample = (chime1 * 0.55f + chime2 * 0.72f + thump).coerceIn(-1f, 1f)
+            out[i] = (sample * Short.MAX_VALUE * 0.75f).toInt().toShort()
         }
         return out
     }

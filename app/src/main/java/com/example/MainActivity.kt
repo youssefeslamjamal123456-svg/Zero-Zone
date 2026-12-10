@@ -243,7 +243,7 @@ private fun ZoneZeroGameHost(
             sim = viewModel.simulation,
             onRequestRenderScale = { scale ->
                 val view = glSurfaceView ?: return@GlWorldRenderer
-                val clamped = scale.coerceIn(0.44f, 1.0f)
+                val clamped = scale.coerceIn(0.38f, 1.0f)
                 view.post {
                     val fullW = nativeGlSize[0].takeIf { it > 0 } ?: view.width
                     val fullH = nativeGlSize[1].takeIf { it > 0 } ?: view.height
@@ -256,8 +256,8 @@ private fun ZoneZeroGameHost(
                         }
                         return@post
                     }
-                    val minW = minOf(fullW, if (fullW >= fullH) 480 else 270)
-                    val minH = minOf(fullH, if (fullW >= fullH) 270 else 480)
+                    val minW = minOf(fullW, if (fullW >= fullH) 440 else 256)
+                    val minH = minOf(fullH, if (fullW >= fullH) 256 else 440)
                     val targetW = ((fullW * clamped).toInt().coerceIn(minW, fullW) and 1.inv()).coerceAtLeast(2)
                     val targetH = ((fullH * clamped).toInt().coerceIn(minH, fullH) and 1.inv()).coerceAtLeast(2)
                     if (targetW != appliedFixedSize[0] || targetH != appliedFixedSize[1]) {
@@ -268,6 +268,60 @@ private fun ZoneZeroGameHost(
                 }
             }
         )
+    }
+
+    fun applyDisplayAndSurfaceFrameRate(act: Activity?, surf: Surface?, targetHz: Float) {
+        if (act != null) {
+            val attrs = act.window.attributes
+            var attrsChanged = false
+            if (attrs.preferredRefreshRate != targetHz) {
+                attrs.preferredRefreshRate = targetHz
+                attrsChanged = true
+            }
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                act.display
+            } else {
+                @Suppress("DEPRECATION")
+                act.windowManager.defaultDisplay
+            }
+            val activeMode = disp?.mode
+            if (disp != null && activeMode != null) {
+                val sameResModes = disp.supportedModes.filter {
+                    it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
+                }
+                val bestMode = if (targetHz >= 90f) {
+                    sameResModes.maxByOrNull { it.refreshRate }
+                } else {
+                    sameResModes.minByOrNull { abs(it.refreshRate - targetHz) }
+                }
+                if (bestMode != null && attrs.preferredDisplayModeId != bestMode.modeId) {
+                    attrs.preferredDisplayModeId = bestMode.modeId
+                    attrsChanged = true
+                }
+            }
+            if (attrsChanged) {
+                act.window.attributes = attrs
+            }
+        }
+        if (surf != null && surf.isValid) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    surf.setFrameRate(
+                        targetHz,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ALWAYS
+                    )
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    surf.setFrameRate(
+                        targetHz,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    )
+                }
+            }
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -296,53 +350,11 @@ private fun ZoneZeroGameHost(
             renderer.graphicsStyle = st.graphicsStyle
             renderer.fpsBoostMode = st.fpsBoostMode
             renderer.lobbyPreview = viewModel.currentLobbyPreview(profile)
-            val act = context as? Activity
-            if (act != null) {
-                val targetHz = st.fpsCap.toFloat()
-                val attrs = act.window.attributes
-                var attrsChanged = false
-                if (attrs.preferredRefreshRate != targetHz) {
-                    attrs.preferredRefreshRate = targetHz
-                    attrsChanged = true
-                }
-                val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    act.display
-                } else {
-                    @Suppress("DEPRECATION")
-                    act.windowManager.defaultDisplay
-                }
-                val activeMode = disp?.mode
-                if (disp != null && activeMode != null) {
-                    val sameResModes = disp.supportedModes.filter {
-                        it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
-                    }
-                    val bestMode = if (targetHz >= 90f) {
-                        sameResModes.filter { it.refreshRate <= targetHz + 5f }.maxByOrNull { it.refreshRate }
-                            ?: sameResModes.maxByOrNull { it.refreshRate }
-                    } else {
-                        sameResModes.minByOrNull { abs(it.refreshRate - targetHz) }
-                    }
-                    if (bestMode != null && attrs.preferredDisplayModeId != bestMode.modeId) {
-                        attrs.preferredDisplayModeId = bestMode.modeId
-                        attrsChanged = true
-                    }
-                }
-                if (attrsChanged) {
-                    act.window.attributes = attrs
-                }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val surf = glSurfaceView?.holder?.surface
-                if (surf != null && surf.isValid) {
-                    runCatching {
-                        surf.setFrameRate(
-                            st.fpsCap.toFloat(),
-                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                            Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
-                        )
-                    }
-                }
-            }
+            applyDisplayAndSurfaceFrameRate(
+                act = context as? Activity,
+                surf = glSurfaceView?.holder?.surface,
+                targetHz = st.fpsCap.toFloat()
+            )
         }
         renderer.isMatchMode = inMatch && !isEditingHud
     }
@@ -360,6 +372,17 @@ private fun ZoneZeroGameHost(
                             nativeGlSize[1] = v.height
                         }
                     }
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            applyDisplayAndSurfaceFrameRate(ctx as? Activity, holder.surface, renderer.fpsCap.toFloat())
+                        }
+
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            applyDisplayAndSurfaceFrameRate(ctx as? Activity, holder.surface, renderer.fpsCap.toFloat())
+                        }
+
+                        override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+                    })
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                     glSurfaceView = this

@@ -63,13 +63,13 @@ data class PlayerProfile(
         autoFire = ((settings["autoFire"] as? Number)?.toInt() ?: 0) == 1,
         sensitivity = (settings["sensitivity"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
         adsSensitivity = (settings["adsSensitivity"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
-        fpsCap = (settings["fpsCap"] as? Number)?.toInt()?.takeIf { it in listOf(30, 60, 90, 120) } ?: 60,
+        fpsCap = (settings["fpsCap"] as? Number)?.toInt()?.takeIf { it in listOf(30, 60, 90, 120, 144, 165, 360) } ?: 120,
         showFps = ((settings["showFps"] as? Number)?.toInt() ?: 1) == 1,
         graphicsQuality = (settings["graphicsQuality"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 3,
         graphicsStyle = (settings["graphicsStyle"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 1,
         hudStyle = (settings["hudStyle"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 0,
         soundEnabled = ((settings["soundEnabled"] as? Number)?.toInt() ?: 1) == 1,
-        fpsBoostMode = (settings["fpsBoostMode"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 0
+        fpsBoostMode = (settings["fpsBoostMode"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1
     )
 
     fun suitCoinCount(suitId: String): Int = (suitCoins[suitId] as? Number)?.toInt() ?: 0
@@ -104,13 +104,13 @@ data class PlayerProfile(
             "autoFire" to 0L,
             "sensitivity" to 1L,
             "adsSensitivity" to 1L,
-            "fpsCap" to 60L,
+            "fpsCap" to 120L,
             "showFps" to 1L,
             "graphicsQuality" to 3L,
             "graphicsStyle" to 1L,
             "hudStyle" to 0L,
             "soundEnabled" to 1L,
-            "fpsBoostMode" to 0L
+            "fpsBoostMode" to 1L
         )
 
         fun defaultCreateMap(userId: String, displayName: String): Map<String, Any> {
@@ -152,13 +152,13 @@ data class GameSettings(
     val autoFire: Boolean = false,
     val sensitivity: Int = 1,
     val adsSensitivity: Int = 1,
-    val fpsCap: Int = 60,
+    val fpsCap: Int = 120,
     val showFps: Boolean = true,
     val graphicsQuality: Int = 3,
     val graphicsStyle: Int = 1,
     val hudStyle: Int = 0,
     val soundEnabled: Boolean = true,
-    val fpsBoostMode: Int = 0
+    val fpsBoostMode: Int = 1
 ) {
     fun toFirestoreMap(): Map<String, Long> = mapOf(
         "aimAssist" to aimAssist.toLong(),
