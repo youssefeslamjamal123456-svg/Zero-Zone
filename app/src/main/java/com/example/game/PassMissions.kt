@@ -48,7 +48,7 @@ enum class PassKind(
         tabLabel = "⚡ عاصفة النصر",
         title = "⚡ باس عاصفة النصر — تحديات قتالية متجددة",
         ptsCode = "SP",
-        slotCount = 5,
+        slotCount = 4,
         colorA = "#331354",
         colorB = "#170726",
         accentHex = "#ff6a2b"
@@ -58,10 +58,40 @@ enum class PassKind(
         tabLabel = "🏹 صياد الظلال",
         title = "🏹 مسار صياد الظلال — مهام الصيد والصمود",
         ptsCode = "HP",
-        slotCount = 5,
+        slotCount = 4,
         colorA = "#0a3026",
         colorB = "#041612",
         accentHex = "#39ff88"
+    ),
+    LEGEND(
+        code = "lp",
+        tabLabel = "👑 باس الأسطورة",
+        title = "👑 باس الأسطورة — مسار الخالدين",
+        ptsCode = "LP",
+        slotCount = 4,
+        colorA = "#422808",
+        colorB = "#1a1002",
+        accentHex = "#ffd84d"
+    ),
+    CYBER(
+        code = "cp",
+        tabLabel = "🤖 السايبر باس",
+        title = "🤖 السايبر باس — بروتوكول النيون",
+        ptsCode = "CP",
+        slotCount = 4,
+        colorA = "#092d46",
+        colorB = "#041322",
+        accentHex = "#00f0ff"
+    ),
+    TITAN(
+        code = "tp",
+        tabLabel = "🛡️ باس العمالقة",
+        title = "🛡️ باس العمالقة — اختبار البقاء",
+        ptsCode = "TP",
+        slotCount = 4,
+        colorA = "#381628",
+        colorB = "#170811",
+        accentHex = "#ff5599"
     )
 }
 
@@ -218,6 +248,75 @@ object PassMissionEngine {
         ) { t -> "سبّب $t ضرر متراكم للأهداف" }
     )
 
+    private val LEGEND_TEMPLATES = listOf(
+        MissionTemplate(
+            MissionMetric.WINS, listOf(1L, 2L, 3L, 5L), 2L,
+            listOf("👑 تاج الأسطورة الذهبي", "🏆 هيمنة القائد", "⚔️ انتصار لا يُقهر")
+        ) { t -> "حقق الفوز بالمركز الأول $t مرة" },
+        MissionTemplate(
+            MissionMetric.HEADSHOTS, listOf(3L, 6L, 10L, 15L), 5L,
+            listOf("🎯 رصاصة المجد القاتلة", "👑 تصويب الملوك", "⚡ دقة السوبر ستار")
+        ) { t -> "سجّل $t إصابة رأس حاسمة" },
+        MissionTemplate(
+            MissionMetric.KILLS, listOf(5L, 10L, 18L, 28L), 10L,
+            listOf("⚔️ زحف الأبطال الخالدين", "🔥 أسطورة الاشتباك", "💀 قاهر الساحات")
+        ) { t -> "اقضِ على $t من المنافسين" },
+        MissionTemplate(
+            MissionMetric.BATTLE_XP, listOf(150L, 350L, 650L, 1000L), 350L,
+            listOf("⭐ سطوع الأسطورة", "🎖️ خبرة الميدان العليا", "👑 صعود القمة")
+        ) { t -> "اجمع $t نقطة XP في المعارك" },
+        MissionTemplate(
+            MissionMetric.DAMAGE, listOf(500L, 1200L, 2200L, 3500L), 1200L,
+            listOf("💥 قصف الأسطورة المدمر", "🔥 قوة النار القصوى", "⚡ عاصفة النيران")
+        ) { t -> "ألحق $t ضرر إجمالي بالأعداء" }
+    )
+
+    private val CYBER_TEMPLATES = listOf(
+        MissionTemplate(
+            MissionMetric.HEADSHOT_KILLS, listOf(4L, 9L, 16L, 25L), 9L,
+            listOf("🤖 استهداف سايبر دقيق", "⚡ خوارزمية القتل", "💠 اختراق الليزر")
+        ) { t -> "اجمع $t نقطة قتل + هيدشوت بالنظام" },
+        MissionTemplate(
+            MissionMetric.SNIPERS, listOf(2L, 5L, 8L, 13L), 5L,
+            listOf("🔭 منظار النيون الرقمي", "🤖 قناص السايبر", "🎯 شعاع البلازما")
+        ) { t -> "احسم $t قتلى بأسلحة القنص" },
+        MissionTemplate(
+            MissionMetric.DROPS, listOf(1L, 3L, 5L, 8L), 3L,
+            listOf("📡 فك تشفير الدروب الجوي", "⚡ نهب الشحنات السماوية", "📦 إمداد النخبة")
+        ) { t -> "افتح $t دروب إمداد جوي" },
+        MissionTemplate(
+            MissionMetric.MATCHES, listOf(2L, 4L, 6L, 9L), 3L,
+            listOf("💾 محاكاة القتال المتواصل", "🤖 صمود السايبرنتك", "⚡ دورة المعركة")
+        ) { t -> "أكمل $t مباريات بأي أسلوب" },
+        MissionTemplate(
+            MissionMetric.DAMAGE, listOf(400L, 1000L, 1900L, 3000L), 1000L,
+            listOf("⚡ تفريغ شحنة النيون", "💥 ضغط البلازما", "🔥 حرق الدروع")
+        ) { t -> "ألحق $t ضرر في الاشتباكات" }
+    )
+
+    private val TITAN_TEMPLATES = listOf(
+        MissionTemplate(
+            MissionMetric.ZOMBIES, listOf(6L, 14L, 24L, 38L), 12L,
+            listOf("🛡️ سحق جحافل الزومبي", "💥 مطرقة العمالقة", "☠️ تطهير الحصار")
+        ) { t -> "اسحق $t زومبي في الميدان" },
+        MissionTemplate(
+            MissionMetric.DROP_WINS, listOf(2L, 4L, 7L, 11L), 3L,
+            listOf("🛡️ حصن العمالقة الحديدي", "🏆 سيطرة الجبابرة", "📦 غنائم النصر")
+        ) { t -> "اجمع $t نقاط دروبات وانتصارات" },
+        MissionTemplate(
+            MissionMetric.KILLS, listOf(4L, 9L, 16L, 24L), 8L,
+            listOf("⚔️ زلزال العمالقة", "🔥 كاسر الخطوط", "🛡️ صائد الأبطال")
+        ) { t -> "اقضِ على $t خصوم في الساحة" },
+        MissionTemplate(
+            MissionMetric.MATCHES, listOf(1L, 3L, 5L, 8L), 2L,
+            listOf("🛡️ اختبار التحمل الأقصى", "⚔️ معركة الجبابرة", "🏔️ بقاء الأقوى")
+        ) { t -> "خض $t معارك كاملة حتى النهاية" },
+        MissionTemplate(
+            MissionMetric.ZOMBIE_SNIPER, listOf(5L, 12L, 20L, 30L), 9L,
+            listOf("🎯 حصار العمالقة", "🛡️ حارس البوابة", "⚡ قوة مزدوجة")
+        ) { t -> "اقتل $t زومبي أو بطلقات قناصة" }
+    )
+
     fun metricValue(profile: PlayerProfile, metric: MissionMetric): Long = when (metric) {
         MissionMetric.KILLS -> profile.totalKills
         MissionMetric.MATCHES -> profile.totalMatches
@@ -264,6 +363,9 @@ object PassMissionEngine {
         }
         PassKind.STORM -> STORM_TEMPLATES[(slot * 3 + cycle) % STORM_TEMPLATES.size].metric
         PassKind.HUNTER -> HUNTER_TEMPLATES[(slot * 3 + cycle + 2) % HUNTER_TEMPLATES.size].metric
+        PassKind.LEGEND -> LEGEND_TEMPLATES[(slot * 2 + cycle + 1) % LEGEND_TEMPLATES.size].metric
+        PassKind.CYBER -> CYBER_TEMPLATES[(slot * 3 + cycle + 1) % CYBER_TEMPLATES.size].metric
+        PassKind.TITAN -> TITAN_TEMPLATES[(slot * 2 + cycle + 3) % TITAN_TEMPLATES.size].metric
     }
 
     fun missionForSlot(profile: PlayerProfile, slot: Int, passKind: PassKind = PassKind.ROYALE): ActivePassMission {
@@ -291,6 +393,27 @@ object PassMissionEngine {
                 title = "${tpl.titles[cycle % tpl.titles.size]} (دورة ${cycle + 1})"
                 subtitle = tpl.subtitleFmt(target)
             }
+            PassKind.LEGEND -> {
+                val tpl = LEGEND_TEMPLATES[(slot * 2 + cycle + 1) % LEGEND_TEMPLATES.size]
+                metric = tpl.metric
+                target = if (cycle < tpl.steps.size) tpl.steps[cycle] else tpl.steps.last() + (cycle - tpl.steps.size + 1) * tpl.stepExtra
+                title = "${tpl.titles[cycle % tpl.titles.size]} (دورة ${cycle + 1})"
+                subtitle = tpl.subtitleFmt(target)
+            }
+            PassKind.CYBER -> {
+                val tpl = CYBER_TEMPLATES[(slot * 3 + cycle + 1) % CYBER_TEMPLATES.size]
+                metric = tpl.metric
+                target = if (cycle < tpl.steps.size) tpl.steps[cycle] else tpl.steps.last() + (cycle - tpl.steps.size + 1) * tpl.stepExtra
+                title = "${tpl.titles[cycle % tpl.titles.size]} (دورة ${cycle + 1})"
+                subtitle = tpl.subtitleFmt(target)
+            }
+            PassKind.TITAN -> {
+                val tpl = TITAN_TEMPLATES[(slot * 2 + cycle + 3) % TITAN_TEMPLATES.size]
+                metric = tpl.metric
+                target = if (cycle < tpl.steps.size) tpl.steps[cycle] else tpl.steps.last() + (cycle - tpl.steps.size + 1) * tpl.stepExtra
+                title = "${tpl.titles[cycle % tpl.titles.size]} (دورة ${cycle + 1})"
+                subtitle = tpl.subtitleFmt(target)
+            }
             else -> {
                 metric = metricFor(passKind, slot, cycle)
                 val pair = buildStandardSpec(passKind, metric, cycle, variant)
@@ -305,14 +428,15 @@ object PassMissionEngine {
         val scaleMult = 1f + cycle * 0.28f
         val passBoost = when (passKind) {
             PassKind.BONUS -> 1.35f
-            PassKind.PRIZE_PATH -> 1.25f
-            PassKind.STORM, PassKind.HUNTER -> 1.20f
+            PassKind.LEGEND -> 1.40f
+            PassKind.PRIZE_PATH, PassKind.CYBER -> 1.28f
+            PassKind.STORM, PassKind.HUNTER, PassKind.TITAN -> 1.22f
             PassKind.ROYALE -> 1f
         }
         val rewardPts = ((95L + cycle * 25L).coerceAtMost(380L) * (if (passKind == PassKind.BONUS) 1.15f else 1f)).toLong()
         val rewardCoins = ((180L + slot * 35L) * scaleMult * passBoost).toLong()
-        val rewardZzc = ((2L + (cycle + slot) / 2) * (if (passKind == PassKind.BONUS) 2L else 1L)).coerceAtMost(35L)
-        val rewardMaterials = (1L + (cycle + 1) / 2 + (if (passKind == PassKind.PRIZE_PATH) 1L else 0L)).coerceAtMost(10L)
+        val rewardZzc = ((2L + (cycle + slot) / 2) * (if (passKind == PassKind.BONUS || passKind == PassKind.LEGEND) 2L else 1L)).coerceAtMost(35L)
+        val rewardMaterials = (1L + (cycle + 1) / 2 + (if (passKind == PassKind.PRIZE_PATH || passKind == PassKind.TITAN) 1L else 0L)).coerceAtMost(10L)
 
         return ActivePassMission(
             passKind = passKind,
@@ -513,6 +637,63 @@ object PassMissionEngine {
                     coins = 200L + t * 48L,
                     zzc = if (isBig) 14L + t / 3 else 4L + t / 5,
                     materials = if (isBig) 5L else 2L,
+                    bonusSkinId = milestoneSkin
+                )
+            }
+            PassKind.LEGEND -> {
+                val milestoneSkin = when (t) {
+                    2 -> "w3"
+                    5 -> "c5"
+                    8 -> "k12w"
+                    12 -> "c12"
+                    16 -> "k18w"
+                    else -> null
+                }
+                PassTierReward(
+                    passKind = passKind,
+                    tier = t,
+                    title = if (isBig) "👑 خزينة الأسطورة LP $t" else "👑 مستوى الأسطورة LP $t",
+                    coins = 280L + t * 60L,
+                    zzc = if (isBig) 18L + t / 3 else 6L + t / 4,
+                    materials = if (isBig) 6L else 2L,
+                    bonusSkinId = milestoneSkin
+                )
+            }
+            PassKind.CYBER -> {
+                val milestoneSkin = when (t) {
+                    2 -> "w1"
+                    5 -> "c11"
+                    8 -> "k14w"
+                    12 -> "c4"
+                    16 -> "k15w"
+                    else -> null
+                }
+                PassTierReward(
+                    passKind = passKind,
+                    tier = t,
+                    title = if (isBig) "🤖 نواة السايبر CP $t" else "🤖 مستوى السايبر CP $t",
+                    coins = 230L + t * 52L,
+                    zzc = if (isBig) 15L + t / 3 else 5L + t / 5,
+                    materials = if (isBig) 5L else 2L,
+                    bonusSkinId = milestoneSkin
+                )
+            }
+            PassKind.TITAN -> {
+                val milestoneSkin = when (t) {
+                    2 -> "w6"
+                    5 -> "c15"
+                    8 -> "k13w"
+                    12 -> "c16"
+                    16 -> "k16w"
+                    else -> null
+                }
+                PassTierReward(
+                    passKind = passKind,
+                    tier = t,
+                    title = if (isBig) "🛡️ درع العمالقة TP $t" else "🛡️ مستوى العمالقة TP $t",
+                    coins = 240L + t * 54L,
+                    zzc = if (isBig) 15L + t / 3 else 5L + t / 5,
+                    materials = if (isBig) 6L else 2L,
                     bonusSkinId = milestoneSkin
                 )
             }

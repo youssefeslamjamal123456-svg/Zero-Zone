@@ -249,7 +249,11 @@ object GameCatalog {
         SuitSet("e", "بدلة صقر الصحراء", "#8c6239", "#ffd166", "cape,pack", "Falcon-Kar98", "#ffb703"),
         SuitSet("k", "بدلة بركان الجحيم", "#3d0814", "#ff4d00", "horns,glow", "Inferno-Groza", "#ff5400"),
         SuitSet("m", "بدلة الساموراي الحديدي", "#2b2d42", "#ef233c", "visor,wings", "Ronin-M416", "#ff2a54"),
-        SuitSet("b", "بدلة صاعقة النيازك", "#1b1464", "#a55eea", "antenna,cape", "Volt-Vector", "#c56cf0")
+        SuitSet("b", "بدلة صاعقة النيازك", "#1b1464", "#a55eea", "antenna,cape", "Volt-Vector", "#c56cf0"),
+        SuitSet("d", "بدلة التنين السماوي", "#003973", "#e5e5be", "wings,crown", "Cyber-Dragon M416", "#33f0ff"),
+        SuitSet("s", "بدلة سراب الصحراء", "#785a28", "#f4d35e", "cape,visor", "Mirage-AWM", "#ffe066"),
+        SuitSet("w", "بدلة الذئب القطبي", "#1b263b", "#a8dadc", "horns,pack", "Arctic-AKM", "#80ffea"),
+        SuitSet("o", "بدلة أوريون الكونية", "#311042", "#ff9e00", "antenna,glow", "Orion-SCAR", "#ffaa33")
     )
 
     val CRATES: List<CrateSpec> = listOf(
@@ -348,6 +352,54 @@ object GameCatalog {
             outfits = listOf("c5", "c12", "c16", "c10"),
             weapons = listOf("wc", "we", "wb"),
             planes = listOf("a1", "a6")
+        ),
+        CrateSpec(
+            id = "k13", name = "🌋 صندوق الحمم البركانية", cost = 2000,
+            colorA = "#8a1f0c", colorB = "#1c0805", glowColor = "#ff6a2b",
+            weaponName = "Obsidian-Groza", pattern = "flame",
+            outfits = listOf("c9", "c12", "c13", "c16"),
+            weapons = listOf("w2", "wb", "w5"),
+            planes = listOf("a2", "a7")
+        ),
+        CrateSpec(
+            id = "k14", name = "🌌 صندوق السديم المجري", cost = 2900,
+            colorA = "#34146b", colorB = "#09061a", glowColor = "#9e77ff",
+            weaponName = "Nebula-Mk14", pattern = "stripes",
+            outfits = listOf("c4", "c11", "c15", "c16"),
+            weapons = listOf("wa", "wd", "w4"),
+            planes = listOf("a3", "a9")
+        ),
+        CrateSpec(
+            id = "k15", name = "🌊 صندوق أعماق المحيط", cost = 1650,
+            colorA = "#0b5470", colorB = "#041824", glowColor = "#42e8ff",
+            weaponName = "Abyss-P90", pattern = "ice",
+            outfits = listOf("c8", "c1", "c14", "c13"),
+            weapons = listOf("w1", "w7", "w8"),
+            planes = listOf("a4", "a9")
+        ),
+        CrateSpec(
+            id = "k16", name = "🩸 صندوق الفارس القرمزي", cost = 3200,
+            colorA = "#7a0e22", colorB = "#1c050a", glowColor = "#ff3b6b",
+            weaponName = "Crimson-Beryl", pattern = "ornate",
+            outfits = listOf("c12", "c9", "c3", "c5"),
+            weapons = listOf("wb", "wc", "w5"),
+            planes = listOf("a2", "a1")
+        ),
+        CrateSpec(
+            id = "k17", name = "☣️ صندوق الخطر البيولوجي", cost = 2500,
+            colorA = "#236b19", colorB = "#091807", glowColor = "#7dff40",
+            weaponName = "Biohazard-M24", pattern = "camo",
+            outfits = listOf("c1", "c6", "c10", "c14"),
+            weapons = listOf("w6", "wf", "we"),
+            planes = listOf("a5", "a6")
+        ),
+        CrateSpec(
+            id = "k18", name = "🦁 صندوق فجر الملوك", cost = 4500,
+            colorA = "#d48814", colorB = "#221204", glowColor = "#ffe266",
+            weaponName = "Apex-MG3", pattern = "ornate",
+            outfits = listOf("c5", "c10", "c15", "c16"),
+            weapons = listOf("wc", "we", "w9"),
+            planes = listOf("a1", "a6")
         )
     )
 
@@ -355,7 +407,8 @@ object GameCatalog {
         "y" to "scales", "h" to "ornate", "g" to "camo", "v" to "spots",
         "n" to "spots", "t" to "camo", "f" to "ice", "p" to "flame",
         "r" to "camo", "z" to "stripes", "q" to "ornate",
-        "x" to "ice", "e" to "camo", "k" to "flame", "m" to "scales", "b" to "stripes"
+        "x" to "ice", "e" to "camo", "k" to "flame", "m" to "scales", "b" to "stripes",
+        "d" to "scales", "s" to "ornate", "w" to "ice", "o" to "stripes"
     )
 
     val SKINS: List<SkinItem> = buildList {
@@ -471,6 +524,11 @@ object GameCatalog {
             lvl >= 3 -> 0.86f
             else -> 1f
         }
+    }
+
+    fun upgradeRecoilMultiplier(equippedWeaponSkinId: String, upgrades: Map<String, Int>): Float {
+        val lvl = upgradeLevelFor(equippedWeaponSkinId, upgrades)
+        return (1f - 0.08f * lvl).coerceIn(0.6f, 1f)
     }
 
     fun gunType(weaponId: Int): String = when (weaponId) {

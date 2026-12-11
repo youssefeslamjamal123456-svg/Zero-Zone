@@ -431,9 +431,21 @@ fun FriendsTab(profile: PlayerProfile, viewModel: GameViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("كود الصداقة الخاص بك", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
                     Text(myCode, color = AmberGold, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                    val st = profile.settingsObj()
+                    if (!st.allowFriendRequests || !st.allowRoomInvites || st.hideOnlineStatus) {
+                        Text(
+                            text = buildList {
+                                if (st.hideOnlineStatus) add("👻 ظهور مخفي")
+                                if (!st.allowFriendRequests) add("🔒 طلبات الصداقة مقفولة")
+                                if (!st.allowRoomInvites) add("🔕 دعوات الرومات مقفولة")
+                            }.joinToString(" • "),
+                            color = Color(0xFF5CE1FF),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                 }
                 IconButton(
                     onClick = {

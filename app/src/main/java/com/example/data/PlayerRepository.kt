@@ -180,6 +180,18 @@ class PlayerRepository(
                 this["updatedAt"] = FieldValue.serverTimestamp()
             } as Map<String, Any>
             db.collection("users").document(uid).update(payload).await()
+            val newName = (fields["displayName"] as? String)?.trim()
+            if (!newName.isNullOrBlank()) {
+                runCatching {
+                    db.collection("friendCodes").document(PlayerProfile.computeFriendCode(uid))
+                        .update(
+                            mapOf(
+                                "displayName" to newName.take(60),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.SfxType
 import com.example.audio.SoundEngine
 import com.example.data.HudOffset
 import com.example.data.PlayerProfile
@@ -202,14 +203,23 @@ fun GameHudOverlay(
         }
     }
 
+    val latestSettings by rememberUpdatedState(settings)
     LaunchedEffect(sim, isEditingHud) {
         while (true) {
             if (!isEditingHud) {
                 val snap = sim.snapshotHud()
                 hud = snap
+                val curSettings = latestSettings
+                val profileBoost = when (curSettings.sfxProfile) {
+                    1 -> 1.08f
+                    2 -> 1.15f
+                    else -> 1.0f
+                }
+                val vol = (0.72f * curSettings.volumeScalar() * profileBoost).coerceIn(0.05f, 1.0f)
                 val sfxList = sim.drainSoundEvents()
                 for (sfx in sfxList) {
-                    soundEngine.play(sfx)
+                    if (sfx == SfxType.KILL_CONFIRM && !curSettings.killSoundEnabled) continue
+                    soundEngine.play(sfx, vol)
                 }
                 if (snap.matchEnded) {
                     onMatchFinished(snap)
@@ -270,7 +280,8 @@ fun GameHudOverlay(
                                                 if (!existing.isMove) {
                                                     val dx = change.position.x - existing.lastX
                                                     val dy = change.position.y - existing.lastY
-                                                    sim.addLookDelta(dx * 0.0045f, dy * 0.0025f)
+                                                    val ySign = if (latestSettings.invertLookY) -0.0025f else 0.0025f
+                                                    sim.addLookDelta(dx * 0.0045f, dy * ySign)
                                                 }
                                                 existing.lastX = change.position.x
                                                 existing.lastY = change.position.y
@@ -452,7 +463,11 @@ fun GameHudOverlay(
                     targetLocked = hud.targetLocked
                 )
             } else if (!hud.inPlane) {
-                PubgCrosshairOverlay(targetLocked = hud.targetLocked, bloom = hud.crosshairBloom)
+                PubgCrosshairOverlay(
+                    targetLocked = hud.targetLocked,
+                    bloom = hud.crosshairBloom,
+                    colorIdx = settings.crosshairColor
+                )
             }
 
             if (hud.hitmarkerActive) {
@@ -573,6 +588,21 @@ fun GameHudOverlay(
                             Text(
                                 text = "👥 ${hud.allyAliveCount + 1}/${hud.allyCount + 1}",
                                 color = Color(0xFF00E5FF),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (hud.adrenalineActive) {
+                        Surface(
+                            color = Color(0xCC2C1D04),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.border(1.dp, AmberGold, RoundedCornerShape(6.dp))
+                        ) {
+                            Text(
+                                text = "⚡ أدرينالين +14%",
+                                color = AmberGold,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
@@ -1423,28 +1453,30 @@ fun GameHudOverlay(
             }
 
             // Left Claw Fire Button (PUBG signature dual-fire setup)
-            HudActionButton(
-                id = "fl",
-                label = "FIRE",
-                size = 64.dp,
-                defaultRight = 0.dp,
-                defaultLeft = 26.dp,
-                defaultTop = 186.dp,
-                bgColor = Color(0x88EE3333),
-                borderWidth = 2.5.dp,
-                hudStyle = settings.hudStyle,
-                savedOffset = savedOffsets["fl"],
-                scaleOverride = if (isEditingHud && selectedHudBtnId == "fl") sliderScale else null,
-                isSelectedForEdit = isEditingHud && selectedHudBtnId == "fl",
-                onSelectForEdit = { selectedHudBtnId = "fl" },
-                widthPx = widthPx,
-                heightPx = heightPx,
-                isEditing = isEditingHud,
-                onSaveOffset = onSaveHudOffset,
-                onPressDown = { sim.firing = true },
-                onPressUp = { sim.firing = false },
-                onClick = {}
-            )
+            if (settings.leftHandFireButton || isEditingHud) {
+                HudActionButton(
+                    id = "fl",
+                    label = "FIRE",
+                    size = 64.dp,
+                    defaultRight = 0.dp,
+                    defaultLeft = 26.dp,
+                    defaultTop = 186.dp,
+                    bgColor = Color(0x88EE3333),
+                    borderWidth = 2.5.dp,
+                    hudStyle = settings.hudStyle,
+                    savedOffset = savedOffsets["fl"],
+                    scaleOverride = if (isEditingHud && selectedHudBtnId == "fl") sliderScale else null,
+                    isSelectedForEdit = isEditingHud && selectedHudBtnId == "fl",
+                    onSelectForEdit = { selectedHudBtnId = "fl" },
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    isEditing = isEditingHud,
+                    onSaveOffset = onSaveHudOffset,
+                    onPressDown = { sim.firing = true },
+                    onPressUp = { sim.firing = false },
+                    onClick = {}
+                )
+            }
 
             // Right Fire Button
             HudActionButton(
@@ -1486,7 +1518,9 @@ fun GameHudOverlay(
                 heightPx = heightPx,
                 isEditing = isEditingHud,
                 onSaveOffset = onSaveHudOffset,
-                onClick = { sim.toggleAiming() }
+                onPressDown = { if (settings.holdToAim) sim.aiming = true },
+                onPressUp = { if (settings.holdToAim) sim.aiming = false },
+                onClick = { if (!settings.holdToAim) sim.toggleAiming() }
             )
 
             // Jump / Parachute Button
@@ -2343,8 +2377,14 @@ private fun CompassBar(
 }
 
 @Composable
-private fun PubgCrosshairOverlay(targetLocked: Boolean, bloom: Float) {
-    val color = if (targetLocked) Color(0xFFFF3838) else Color.White.copy(alpha = 0.92f)
+private fun PubgCrosshairOverlay(targetLocked: Boolean, bloom: Float, colorIdx: Int = 0) {
+    val baseColor = when (colorIdx) {
+        1 -> Color(0xFF39FF88)
+        2 -> Color(0xFF00E5FF)
+        3 -> Color(0xFFFFD84D)
+        else -> Color.White.copy(alpha = 0.92f)
+    }
+    val color = if (targetLocked) Color(0xFFFF3838) else baseColor
     Canvas(modifier = Modifier.fillMaxSize()) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f

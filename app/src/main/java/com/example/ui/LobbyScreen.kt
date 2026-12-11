@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -26,6 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Backpack
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SportsMma
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,22 +46,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import android.app.Activity
-import android.os.Build
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,6 +82,86 @@ import com.example.ui.theme.TacticalTeal
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+private enum class LobbyMainMenu(
+    val code: String,
+    val icon: ImageVector,
+    val ar: String,
+    val en: String,
+    val fr: String,
+    val defaultTab: LobbyTab,
+    val childTabs: List<LobbyTab>
+) {
+    PLAY(
+        code = "play",
+        icon = Icons.Default.SportsMma,
+        ar = "اللعب",
+        en = "Play",
+        fr = "Jouer",
+        defaultTab = LobbyTab.PLAY,
+        childTabs = listOf(LobbyTab.PLAY)
+    ),
+    PASSES(
+        code = "passes",
+        icon = Icons.Default.EmojiEvents,
+        ar = "الباسات",
+        en = "Passes",
+        fr = "Passes",
+        defaultTab = LobbyTab.PASS,
+        childTabs = listOf(LobbyTab.PASS)
+    ),
+    ARMORY(
+        code = "armory",
+        icon = Icons.Default.Backpack,
+        ar = "التجهيز والمتجر",
+        en = "Armory & Shop",
+        fr = "Arsenal",
+        defaultTab = LobbyTab.SUITS,
+        childTabs = listOf(LobbyTab.SUITS, LobbyTab.SKINS, LobbyTab.SHOP, LobbyTab.UPGRADE)
+    ),
+    SOCIAL(
+        code = "social",
+        icon = Icons.Default.Groups,
+        ar = "الاجتماعي والـ ZC",
+        en = "Social & ZC",
+        fr = "Social & ZC",
+        defaultTab = LobbyTab.ROOMS,
+        childTabs = listOf(LobbyTab.ROOMS, LobbyTab.FRIENDS, LobbyTab.CAREER, LobbyTab.ZZC_STORE)
+    ),
+    SETTINGS(
+        code = "settings",
+        icon = Icons.Default.Settings,
+        ar = "الإعدادات",
+        en = "Settings",
+        fr = "Paramètres",
+        defaultTab = LobbyTab.SETTINGS,
+        childTabs = listOf(LobbyTab.SETTINGS)
+    );
+
+    companion object {
+        fun forTab(tab: LobbyTab): LobbyMainMenu =
+            entries.firstOrNull { tab in it.childTabs } ?: PLAY
+    }
+}
+
+private fun subTabTitle(tab: LobbyTab, lang: Int): String = when (tab) {
+    LobbyTab.SUITS -> tr(lang, "🎁 البدلات والصناديق", "🎁 Suits & Crates", "🎁 Costumes & Caisses")
+    LobbyTab.SKINS -> tr(lang, "🎽 اسكناتي", "🎽 My Skins", "🎽 Mes Skins")
+    LobbyTab.SHOP -> tr(lang, "🛒 المتجر", "🛒 Shop", "🛒 Boutique")
+    LobbyTab.UPGRADE -> tr(lang, "🔧 تطوير الأسلحة", "🔧 Weapon Lab", "🔧 Améliorations")
+    LobbyTab.ROOMS -> tr(lang, "🏠 الرومات", "🏠 Rooms", "🏠 Salons")
+    LobbyTab.FRIENDS -> tr(lang, "👥 الأصدقاء", "👥 Friends", "👥 Amis")
+    LobbyTab.CAREER -> tr(lang, "🏆 السجل والترتيب", "🏆 Career & Rank", "🏆 Carrière")
+    LobbyTab.ZZC_STORE -> tr(lang, "⚡ شحن ZC", "⚡ ZC Store", "⚡ Boutique ZC")
+    else -> tab.title
+}
+
+internal fun PlayerProfile.visibleDisplayName(settings: GameSettings): String =
+    if (settings.streamerMode) {
+        tr(settings.language, "قائد", "Cmdr", "Cmdt") + " #${resolvedFriendCode().takeLast(4)}"
+    } else {
+        displayName
+    }
+
 @Composable
 fun LobbyScreen(
     profileState: UiState<PlayerProfile>,
@@ -96,11 +180,14 @@ fun LobbyScreen(
     viewModel: GameViewModel,
     billingManager: PlayBillingManager
 ) {
+    val isOnlineMode by viewModel.isOnlineMode.collectAsStateWithLifecycle()
+    val selectedMode by viewModel.selectedMode.collectAsStateWithLifecycle()
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (profileState !is UiState.Success) {
             Image(
                 painter = painterResource(id = R.drawable.img_strike_zone_cover_1796821873204),
-                contentDescription = "غلاف Strike Zone",
+                contentDescription = "غلاف Strike Zone Mobile",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -140,14 +227,19 @@ fun LobbyScreen(
                             Button(
                                 onClick = onSwitchToOffline,
                                 colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-                                modifier = Modifier.testTag("loading_offline_bypass_button")
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("loading_offline_bypass_button")
                             ) {
                                 Text("⚡ الدخول فوراً (وضع أوفلاين)", fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         if (onSignOut != null) {
                             Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedButton(onClick = onSignOut) {
+                            OutlinedButton(
+                                onClick = onSignOut,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
                                 Text("تغيير الحساب / رجوع", color = Color.White)
                             }
                         }
@@ -166,21 +258,29 @@ fun LobbyScreen(
                         ) {
                             Text(profileState.message, color = TacticalCrimson)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = { viewModel.retryProfileInitialization() }) {
+                                Button(
+                                    onClick = { viewModel.retryProfileInitialization() },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
                                     Text("🔄 إعادة المحاولة")
                                 }
                                 if (onSwitchToOffline != null) {
                                     Button(
                                         onClick = onSwitchToOffline,
                                         colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-                                        modifier = Modifier.testTag("error_offline_bypass_button")
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("error_offline_bypass_button")
                                     ) {
                                         Text("⚡ ادخل أوفلاين", fontWeight = FontWeight.ExtraBold)
                                     }
                                 }
                             }
                             if (onSignOut != null) {
-                                OutlinedButton(onClick = onSignOut) {
+                                OutlinedButton(
+                                    onClick = onSignOut,
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
                                     Text("تسجيل الخروج", color = Color.White)
                                 }
                             }
@@ -188,178 +288,274 @@ fun LobbyScreen(
                     }
                 }
                 is UiState.Success -> {
-                val profile = profileState.data
-                Surface(
-                    color = Color(0xCC121B10),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth(0.61f)
-                        .fillMaxHeight()
-                        .align(Alignment.CenterStart)
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
-                ) {
-                    Column(
+                    val profile = profileState.data
+                    val settings = profile.settingsObj()
+                    val lang = settings.language
+                    val visibleName = profile.visibleDisplayName(settings)
+                    val activeMenu = LobbyMainMenu.forTab(selectedTab)
+                    var playSubMenu by remember { mutableIntStateOf(0) }
+
+                    Surface(
+                        color = Color(0xCC121B10),
+                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .fillMaxWidth(0.61f)
+                            .fillMaxHeight()
+                            .align(Alignment.CenterStart)
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
                     ) {
-                        // Top Header
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = "🎯 STRIKE ZONE",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = AmberGold,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = "${profile.displayName} • Lv.${profile.accountLevel()} (${profile.rankTierTitle()})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.85f)
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                LinearProgressIndicator(
-                                    progress = { profile.xpProgressFraction() },
-                                    color = TacticalTeal,
-                                    trackColor = Color.White.copy(alpha = 0.16f),
-                                    modifier = Modifier
-                                        .width(160.dp)
-                                        .height(4.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                )
-                            }
+                            // Top Header
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    color = Color(0x3347C5FB),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier
-                                        .border(1.dp, Color(0xFF47C5FB).copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                                        .clickable { onSelectTab(LobbyTab.ZZC_STORE) }
-                                        .testTag("header_zzc_badge")
-                                ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(
-                                        text = "⚡ ${profile.zzc} ZC",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color(0xFF5CE1FF),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        text = "🎯 STRIKE ZONE MOBILE",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = AmberGold,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = (if (settings.streamerMode) "🎥 " else "") +
+                                            "$visibleName • Lv.${profile.accountLevel()} (${profile.rankTierTitle()})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    LinearProgressIndicator(
+                                        progress = { profile.xpProgressFraction() },
+                                        color = TacticalTeal,
+                                        trackColor = Color.White.copy(alpha = 0.16f),
+                                        modifier = Modifier
+                                            .width(160.dp)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
                                     )
                                 }
-                                Text(
-                                    text = "🪙 ${profile.coins}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = AmberGold
-                                )
-                                Text(
-                                    text = "🔩 ${profile.materials}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TacticalTeal
-                                )
-                                if (onSignOut != null) {
-                                    IconButton(
-                                        onClick = onSignOut,
-                                        modifier = Modifier.size(48.dp).testTag("sign_out_button")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        color = Color(0x3347C5FB),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .border(1.dp, Color(0xFF47C5FB).copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                            .clickable { onSelectTab(LobbyTab.ZZC_STORE) }
+                                            .testTag("header_zzc_badge")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                                            contentDescription = "تسجيل الخروج",
-                                            tint = Color.White.copy(alpha = 0.85f)
-                                        )
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                            Text(
+                                                text = "⚡ ${profile.zzc} ZC",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color(0xFF5CE1FF),
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "🪙 ${profile.coins}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = AmberGold
+                                    )
+                                    Text(
+                                        text = "🔩 ${profile.materials}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TacticalTeal
+                                    )
+                                    if (onSignOut != null) {
+                                        IconButton(
+                                            onClick = onSignOut,
+                                            modifier = Modifier.size(48.dp).testTag("sign_out_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                                contentDescription = tr(lang, "تسجيل الخروج", "Sign Out", "Déconnexion"),
+                                                tint = Color.White.copy(alpha = 0.85f)
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // Tab Bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            LobbyTab.entries.forEach { tab ->
-                                val selected = tab == selectedTab
-                                Box(
+                            // 5 Organized Main Menus
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LobbyMainMenu.entries.forEach { menu ->
+                                    val selected = menu == activeMenu
+                                    Surface(
+                                        color = if (selected) AmberGold else Color(0x33161E1C),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .border(
+                                                width = if (selected) 2.dp else 1.dp,
+                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.18f),
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable {
+                                                if (selected) {
+                                                    onSelectTab(menu.defaultTab)
+                                                } else {
+                                                    onSelectTab(menu.defaultTab)
+                                                }
+                                            }
+                                            .testTag("main_menu_${menu.code}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = menu.icon,
+                                                contentDescription = tr(lang, menu.ar, menu.en, menu.fr),
+                                                tint = if (selected) Color.Black else AmberGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = tr(lang, menu.ar, menu.en, menu.fr),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (selected) Color.Black else Color.White,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Contextual Sub-Menu Strip for Multi-Section Menus (Armory / Social)
+                            if (activeMenu.childTabs.size > 1) {
+                                Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) AmberGold else Color(0x33FFFFFF))
-                                        .border(
-                                            width = if (selected) 2.dp else 0.dp,
-                                            color = if (selected) Color.White else Color.Transparent,
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .clickable { onSelectTab(tab) }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        .testTag("lobby_tab_${tab.code}")
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    activeMenu.childTabs.forEach { childTab ->
+                                        val isChildSelected = childTab == selectedTab
+                                        Surface(
+                                            color = if (isChildSelected) TacticalTeal else Color(0x28FFFFFF),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .border(
+                                                    width = if (isChildSelected) 1.5.dp else 1.dp,
+                                                    color = if (isChildSelected) Color.White else TacticalTeal.copy(alpha = 0.45f),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable { onSelectTab(childTab) }
+                                                .testTag("lobby_tab_${childTab.code}")
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = subTabTitle(childTab, lang),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (isChildSelected) Color.Black else Color.White,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!bannerMessage.isNullOrBlank()) {
+                                Surface(
+                                    color = Color(0x44FFB020),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onDismissBanner() }
                                 ) {
                                     Text(
-                                        text = tab.title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (selected) Color.Black else Color.White,
-                                        fontWeight = FontWeight.Bold
+                                        text = bannerMessage,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
                             }
-                        }
 
-                        if (!bannerMessage.isNullOrBlank()) {
-                            Surface(
-                                color = Color(0x44FFB020),
-                                shape = RoundedCornerShape(8.dp),
+                            // Scrollable Tab Content
+                            Box(
                                 modifier = Modifier
+                                    .weight(1f)
                                     .fillMaxWidth()
-                                    .clickable { onDismissBanner() }
+                                    .verticalScroll(rememberScrollState())
                             ) {
-                                Text(
-                                    text = bannerMessage,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                                when (selectedTab) {
+                                    LobbyTab.PLAY -> PlayTab(
+                                        profile = profile,
+                                        viewModel = viewModel,
+                                        subTab = playSubMenu,
+                                        onSelectSubTab = { playSubMenu = it }
+                                    )
+                                    LobbyTab.PASS -> RoyalePassTab(profile, viewModel)
+                                    LobbyTab.ROOMS -> RoomsTab(profile, viewModel)
+                                    LobbyTab.FRIENDS -> FriendsTab(profile, viewModel)
+                                    LobbyTab.ZZC_STORE -> ZzcStoreTab(profile, viewModel, billingManager)
+                                    LobbyTab.SKINS -> MySkinsTab(profile, viewModel, onPreviewSkin)
+                                    LobbyTab.SHOP -> ShopTab(profile, viewModel, onPreviewSkin)
+                                    LobbyTab.SUITS -> SuitsAndCratesTab(
+                                        profile = profile,
+                                        selectedPackId = selectedPackId,
+                                        onOpenPack = onOpenPack,
+                                        onPreviewSkin = { onPreviewSkin(it) },
+                                        onOpenSuit = { id, count -> viewModel.openSuitPack(profile, id, count) },
+                                        onBuySuitTokenItem = { viewModel.buySuitItemWithTokens(profile, it) },
+                                        onOpenCrate = { id, count -> viewModel.openCrate(profile, id, count) },
+                                        language = lang
+                                    )
+                                    LobbyTab.UPGRADE -> UpgradeTab(profile, viewModel, onPreviewSkin)
+                                    LobbyTab.CAREER -> CareerTab(profile, matchesState, settings)
+                                    LobbyTab.SETTINGS -> SettingsTab(profile, viewModel, onSignOut, onSwitchToOffline)
+                                }
                             }
-                        }
 
-                        // Scrollable Tab Content
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            when (selectedTab) {
-                                LobbyTab.PLAY -> PlayTab(profile, viewModel)
-                                LobbyTab.PASS -> RoyalePassTab(profile, viewModel)
-                                LobbyTab.ROOMS -> RoomsTab(profile, viewModel)
-                                LobbyTab.FRIENDS -> FriendsTab(profile, viewModel)
-                                LobbyTab.ZZC_STORE -> ZzcStoreTab(profile, viewModel, billingManager)
-                                LobbyTab.SKINS -> MySkinsTab(profile, viewModel, onPreviewSkin)
-                                LobbyTab.SHOP -> ShopTab(profile, viewModel, onPreviewSkin)
-                                LobbyTab.SUITS -> SuitsAndCratesTab(
-                                    profile = profile,
-                                    selectedPackId = selectedPackId,
-                                    onOpenPack = onOpenPack,
-                                    onPreviewSkin = { onPreviewSkin(it) },
-                                    onOpenSuit = { id, count -> viewModel.openSuitPack(profile, id, count) },
-                                    onBuySuitTokenItem = { viewModel.buySuitItemWithTokens(profile, it) },
-                                    onOpenCrate = { id, count -> viewModel.openCrate(profile, id, count) }
-                                )
-                                LobbyTab.UPGRADE -> UpgradeTab(profile, viewModel, onPreviewSkin)
-                                LobbyTab.CAREER -> CareerTab(profile, matchesState)
-                                LobbyTab.SETTINGS -> SettingsTab(profile, viewModel)
+                            // Pinned Launch Button on Play Menu for 1-tap battle entry
+                            if (selectedTab == LobbyTab.PLAY) {
+                                Button(
+                                    onClick = { viewModel.startMatch(profile) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("start_match_button")
+                                ) {
+                                    val btnLabel = when {
+                                        isOnlineMode -> tr(lang, "🌐 بحث سريع ودخول المعركة", "🌐 Quick Online Match", "🌐 Match en Ligne")
+                                        selectedMode == "arena" -> tr(lang, "⚔️ ابدأ مستودع 4v4", "⚔️ Start Arena 4v4", "⚔️ Arène 4v4")
+                                        selectedMode == "zombie" -> tr(lang, "🧟 ابدأ ليل الزومبي", "🧟 Start Zombie Night", "🧟 Nuit Zombie")
+                                        selectedMode == "sniper" -> tr(lang, "🎯 ابدأ حرب القناصات", "🎯 Start Sniper War", "🎯 Guerre Snipers")
+                                        selectedMode == "payload" -> tr(lang, "🚀 ابدأ أسلحة ثقيلة RPG", "🚀 Start Heavy Payload", "🚀 Charge Lourde")
+                                        selectedMode == "training" -> tr(lang, "🎪 ادخل ساحة التدريب", "🎪 Enter Training Ground", "🎪 Entraînement")
+                                        else -> tr(lang, "▶ ابدأ المباراة", "▶ Start Match", "▶ Lancer le Match")
+                                    }
+                                    Text(btnLabel, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
         }
 
         if (gachaResult != null) {
@@ -381,10 +577,16 @@ fun LobbyScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlayTab(profile: PlayerProfile, viewModel: GameViewModel) {
+private fun PlayTab(
+    profile: PlayerProfile,
+    viewModel: GameViewModel,
+    subTab: Int,
+    onSelectSubTab: (Int) -> Unit
+) {
     val isOnlineMode by viewModel.isOnlineMode.collectAsStateWithLifecycle()
     val selectedMode by viewModel.selectedMode.collectAsStateWithLifecycle()
     val selectedSquadSize by viewModel.selectedSquadSize.collectAsStateWithLifecycle()
+    val lang = profile.settingsObj().language
 
     val selMap = profile.selectedMap.toInt().coerceIn(0, 2)
     val selDiff = profile.selectedDifficulty.toInt().coerceIn(0, 2)
@@ -394,99 +596,131 @@ private fun PlayTab(profile: PlayerProfile, viewModel: GameViewModel) {
     val fireRate = ((10f / wSpec.cooldown).roundToInt() / 10f)
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("نوع الاتصال", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ChoiceChip("🤖 أوفلاين (جميع الأطوار الـ6)", !isOnlineMode, "play_type_offline") {
-                viewModel.setOnlineMode(false)
-            }
-            ChoiceChip("🌐 أونلاين (ضد لاعبين)", isOnlineMode, "play_type_online") {
-                viewModel.setOnlineMode(true)
-            }
-        }
-
-        Text("المود (6 أطوار لعب حقيقية)", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            GameCatalog.GAME_MODES.forEach { (code, title) ->
-                val allowedOnline = !isOnlineMode || code == "classic" || code == "arena"
-                if (allowedOnline) {
-                    ChoiceChip(title, selectedMode == code, "mode_$code") {
-                        viewModel.setGameMode(code)
+        // Play Sub-Menu Bar
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            listOf(
+                0 to tr(lang, "🎯 الطور والخريطة", "🎯 Mode & Map", "🎯 Mode & Carte"),
+                1 to tr(lang, "🔫 السلاح والاستعداد", "🔫 Loadout & Perk", "🔫 Armes & Atout")
+            ).forEach { (idx, label) ->
+                val isSelected = subTab == idx
+                Surface(
+                    color = if (isSelected) TacticalTeal else Color(0x33161E1C),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) Color.White else TacticalTeal.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onSelectSubTab(idx) }
+                        .testTag("play_subtab_$idx")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text(
+                            text = label,
+                            color = if (isSelected) Color.Black else Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             }
         }
 
-        if (selectedMode == "classic" && !isOnlineMode) {
-            Text("حجم الفريق (السكواد)", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val sizes = listOf(1, 2, 4)
-                GameCatalog.SQUAD_NAMES.forEachIndexed { idx, label ->
-                    val sz = sizes[idx]
-                    ChoiceChip(label, selectedSquadSize == sz, "squad_$sz") {
-                        viewModel.setSquadSize(sz)
-                    }
-                }
-            }
-        }
-
-        Text("الخريطة", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            GameCatalog.MAPS.forEach { m ->
-                ChoiceChip(m.name, selMap == m.index, "map_${m.index}") { viewModel.setMap(m.index) }
-            }
-        }
-
-        Text("الصعوبة", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            GameCatalog.DIFFICULTY_NAMES.forEachIndexed { idx, label ->
-                ChoiceChip(label, selDiff == idx, "diff_$idx") { viewModel.setDifficulty(idx) }
-            }
-        }
-
-        Text("سلاح البداية", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        GameCatalog.WEAPON_CATEGORIES.forEach { cat ->
-            Text(cat.title, style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                cat.weaponIds.forEach { id ->
-                    val w = GameCatalog.WEAPONS[id]
-                    ChoiceChip(w.name, selWeapon == id, "weapon_$id") { viewModel.setStartWeapon(id) }
-                }
-            }
-        }
-
-        Text(
-            text = "🔎 ${wSpec.name} • ضرر ${wSpec.damage.toInt()} • مدى ${wSpec.range.toInt()} • سرعة $fireRate طلقة/ث",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TacticalTeal
-        )
-
-        Text("الاستعداد", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            GameCatalog.PERK_NAMES.forEachIndexed { idx, label ->
-                ChoiceChip(label, selPerk == idx, "perk_$idx") { viewModel.setPerk(idx) }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-        Button(
-            onClick = { viewModel.startMatch(profile) },
-            colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-            shape = RoundedCornerShape(14.dp),
+        // Compact Active Loadout Summary Banner
+        Surface(
+            color = Color(0x281B3022),
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
-                .testTag("start_match_button")
+                .border(1.dp, AmberGold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
         ) {
-            val btnLabel = when {
-                isOnlineMode -> "🌐 بحث سريع ودخول المعركة"
-                selectedMode == "arena" -> "⚔️ ابدأ مستودع 4v4"
-                selectedMode == "zombie" -> "🧟 ابدأ ليل الزومبي"
-                selectedMode == "sniper" -> "🎯 ابدأ حرب القناصات"
-                selectedMode == "payload" -> "🚀 ابدأ أسلحة ثقيلة RPG"
-                selectedMode == "training" -> "🎪 ادخل ساحة التدريب"
-                else -> "▶ ابدأ المباراة"
+            Text(
+                text = "🎯 ${GameCatalog.MAPS[selMap].name} • ${wSpec.name} • ${GameCatalog.PERK_NAMES[selPerk]}",
+                color = TacticalTeal,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
+        }
+
+        if (subTab == 0) {
+            Text(tr(lang, "نوع الاتصال", "Connection", "Connexion"), style = MaterialTheme.typography.titleMedium, color = AmberGold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ChoiceChip(tr(lang, "🤖 أوفلاين (جميع الأطوار الـ6)", "🤖 Offline (All 6 Modes)", "🤖 Hors-ligne (6 Modes)"), !isOnlineMode, "play_type_offline") {
+                    viewModel.setOnlineMode(false)
+                }
+                ChoiceChip(tr(lang, "🌐 أونلاين (ضد لاعبين)", "🌐 Online (PvP)", "🌐 En Ligne (PvP)"), isOnlineMode, "play_type_online") {
+                    viewModel.setOnlineMode(true)
+                }
             }
-            Text(btnLabel, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+
+            Text(tr(lang, "المود (6 أطوار لعب حقيقية)", "Game Mode", "Mode de Jeu"), style = MaterialTheme.typography.titleMedium, color = AmberGold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GameCatalog.GAME_MODES.forEach { (code, title) ->
+                    val allowedOnline = !isOnlineMode || code == "classic" || code == "arena"
+                    if (allowedOnline) {
+                        ChoiceChip(title, selectedMode == code, "mode_$code") {
+                            viewModel.setGameMode(code)
+                        }
+                    }
+                }
+            }
+
+            if (selectedMode == "classic" && !isOnlineMode) {
+                Text(tr(lang, "حجم الفريق (السكواد)", "Squad Size", "Taille d'Équipe"), style = MaterialTheme.typography.titleMedium, color = AmberGold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val sizes = listOf(1, 2, 4)
+                    GameCatalog.SQUAD_NAMES.forEachIndexed { idx, label ->
+                        val sz = sizes[idx]
+                        ChoiceChip(label, selectedSquadSize == sz, "squad_$sz") {
+                            viewModel.setSquadSize(sz)
+                        }
+                    }
+                }
+            }
+
+            Text(tr(lang, "الخريطة", "Map", "Carte"), style = MaterialTheme.typography.titleMedium, color = AmberGold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GameCatalog.MAPS.forEach { m ->
+                    ChoiceChip(m.name, selMap == m.index, "map_${m.index}") { viewModel.setMap(m.index) }
+                }
+            }
+
+            Text(tr(lang, "الصعوبة", "Difficulty", "Difficulté"), style = MaterialTheme.typography.titleMedium, color = AmberGold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GameCatalog.DIFFICULTY_NAMES.forEachIndexed { idx, label ->
+                    ChoiceChip(label, selDiff == idx, "diff_$idx") { viewModel.setDifficulty(idx) }
+                }
+            }
+        } else {
+            Text(tr(lang, "سلاح البداية", "Starting Weapon", "Arme de Départ"), style = MaterialTheme.typography.titleMedium, color = AmberGold)
+            GameCatalog.WEAPON_CATEGORIES.forEach { cat ->
+                Text(cat.title, style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cat.weaponIds.forEach { id ->
+                        val w = GameCatalog.WEAPONS[id]
+                        ChoiceChip(w.name, selWeapon == id, "weapon_$id") { viewModel.setStartWeapon(id) }
+                    }
+                }
+            }
+
+            Text(
+                text = "🔎 ${wSpec.name} • ضرر ${wSpec.damage.toInt()} • مدى ${wSpec.range.toInt()} • سرعة $fireRate طلقة/ث",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TacticalTeal
+            )
+
+            Text(tr(lang, "الاستعداد", "Starting Perk", "Atout de Départ"), style = MaterialTheme.typography.titleMedium, color = AmberGold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GameCatalog.PERK_NAMES.forEachIndexed { idx, label ->
+                    ChoiceChip(label, selPerk == idx, "perk_$idx") { viewModel.setPerk(idx) }
+                }
+            }
         }
     }
 }
@@ -559,9 +793,10 @@ private fun UpgradeTab(
     viewModel: GameViewModel,
     onPreviewSkin: (String?) -> Unit
 ) {
+    val st = profile.settingsObj()
     val soundEngine = remember { SoundEngine() }
-    LaunchedEffect(profile.settingsObj().soundEnabled) {
-        soundEngine.enabled = profile.settingsObj().soundEnabled
+    LaunchedEffect(st.soundEnabled) {
+        soundEngine.enabled = st.soundEnabled
     }
     DisposableEffect(soundEngine) {
         onDispose { soundEngine.release() }
@@ -570,7 +805,7 @@ private fun UpgradeTab(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("🔩 خامات التطوير: ${profile.materials}", style = MaterialTheme.typography.titleMedium, color = TacticalTeal)
         Text(
-            text = "⚡ Lv.3: سرعة التعمير +14% • Lv.5: تعمير +22% + 10💰 لكل قتلة + إشعاع أسطوري",
+            text = "⚡ -8% ارتداد لكل مستوى • Lv.3: تعمير +14% • Lv.5: تعمير +22% + 10💰/قتلة + إشعاع أسطوري",
             style = MaterialTheme.typography.labelSmall,
             color = AmberGold
         )
@@ -591,7 +826,7 @@ private fun UpgradeTab(
                     color = Color(0x26FFFFFF),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
-                        .width(172.dp)
+                        .width(174.dp)
                         .border(1.5.dp, glow.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
                 ) {
                     Column(
@@ -600,7 +835,11 @@ private fun UpgradeTab(
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(up.weaponName, color = glow, style = MaterialTheme.typography.titleMedium)
-                        Text("مستوى $lvl/5 • ضرر +${lvl * 10}%", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = "Lv.$lvl/5 • ضرر +${lvl * 10}% • ثبات +${lvl * 8}%",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
                         Text(
                             text = reloadTag,
                             color = if (lvl >= 3) TacticalTeal else Color.White.copy(alpha = 0.6f),
@@ -620,7 +859,15 @@ private fun UpgradeTab(
                                 Text("👁️", fontSize = 14.sp)
                             }
                             OutlinedButton(
-                                onClick = { soundEngine.play(sfxTypeForUpgradeWeapon(up.weaponName)) },
+                                onClick = {
+                                    val profileBoost = when (st.sfxProfile) {
+                                        1 -> 1.12f
+                                        2 -> 1.22f
+                                        else -> 1f
+                                    }
+                                    val vol = (0.72f * st.volumeScalar() * profileBoost).coerceIn(0.05f, 1.0f)
+                                    soundEngine.play(sfxTypeForUpgradeWeapon(up.weaponName), vol)
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .defaultMinSize(minHeight = 48.dp)
@@ -655,8 +902,8 @@ private fun UpgradeTab(
 private fun sfxTypeForUpgradeWeapon(name: String): Int {
     val n = name.lowercase()
     return when {
-        n.contains("awm") || n.contains("kar98") || n.contains("m24") || n.contains("slr") || n.contains("mk14") -> SfxType.SHOT_SNIPER
-        n.contains("vector") || n.contains("bizon") || n.contains("p90") || n.contains("ump") -> SfxType.SHOT_SMG
+        n.contains("awm") || n.contains("kar98") || n.contains("m24") || n.contains("slr") || n.contains("mk14") || n.contains("amr") || n.contains("dsr") || n.contains("svd") -> SfxType.SHOT_SNIPER
+        n.contains("vector") || n.contains("bizon") || n.contains("p90") || n.contains("ump") || n.contains("mp7") || n.contains("mp5") || n.contains("thompson") || n.contains("uzi") -> SfxType.SHOT_SMG
         else -> SfxType.SHOT_AR
     }
 }
@@ -664,9 +911,19 @@ private fun sfxTypeForUpgradeWeapon(name: String): Int {
 @Composable
 private fun CareerTab(
     profile: PlayerProfile,
-    matchesState: UiState<List<MatchRecord>>
+    matchesState: UiState<List<MatchRecord>>,
+    settings: GameSettings
 ) {
-    val leaderboard = remember(profile) { PassMissionEngine.buildLeaderboard(profile) }
+    val lang = settings.language
+    var tempRevealStats by remember { mutableStateOf(false) }
+    val statsMasked = settings.hideMatchStats && !tempRevealStats
+    val visibleName = profile.visibleDisplayName(settings)
+    val leaderboard = remember(profile, visibleName) {
+        PassMissionEngine.buildLeaderboard(profile).map { entry ->
+            if (entry.isPlayer) entry.copy(name = visibleName) else entry
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
             color = Color(0x331B3022),
@@ -682,7 +939,7 @@ private fun CareerTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "مستوى الحساب: Lv.${profile.accountLevel()} (${profile.rankTierTitle()})",
+                        text = "$visibleName • Lv.${profile.accountLevel()} (${profile.rankTierTitle()})",
                         color = AmberGold,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -695,26 +952,56 @@ private fun CareerTab(
                     modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
                 )
                 Text(
-                    text = "XP: ${profile.xpInCurrentLevel()} / 250 للمستوى التالي • كودك: ${profile.resolvedFriendCode()}",
+                    text = "XP: ${profile.xpInCurrentLevel()} / 250 • كودك: ${profile.resolvedFriendCode()}",
                     color = Color.White.copy(alpha = 0.8f),
                     style = MaterialTheme.typography.labelSmall
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            StatCard("🏆 الانتصارات", "${profile.totalWins}", Modifier.weight(1f))
-            StatCard("☠️ القتلى", "${profile.totalKills}", Modifier.weight(1f))
-            StatCard("🎮 المباريات", "${profile.totalMatches}", Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            StatCard("🎯 هيدشوت", "${profile.careerHeadshots()}", Modifier.weight(1f))
-            StatCard("💥 إجمالي الضرر", "${profile.careerDamage()}", Modifier.weight(1f))
-            StatCard("🔥 أفضل سلسلة", "${profile.careerBestStreak()}", Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            StatCard("🧟 زومبي", "${profile.careerZombieKills()}", Modifier.weight(1f))
-            StatCard("🎯 قناصات", "${profile.careerSniperKills()}", Modifier.weight(1f))
-            StatCard("🎁 الدروبات", "${profile.careerDropsLooted()}", Modifier.weight(1f))
+
+        if (statsMasked) {
+            Surface(
+                color = Color(0x33282012),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AmberGold.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = tr(
+                            lang,
+                            "🔒 إحصائيات المباريات وسجل القتال مخفية حسب إعدادات الخصوصية.",
+                            "🔒 Match statistics and history are hidden by your Privacy settings.",
+                            "🔒 Statistiques masquées par vos paramètres de confidentialité."
+                        ),
+                        color = AmberGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedButton(
+                        onClick = { tempRevealStats = true },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("reveal_hidden_stats_button")
+                    ) {
+                        Text(tr(lang, "👁️ إظهار الإحصائيات مؤقتاً", "👁️ Reveal Temporarily", "👁️ Afficher"), color = Color.White)
+                    }
+                }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                StatCard("🏆 الانتصارات", "${profile.totalWins}", Modifier.weight(1f))
+                StatCard("☠️ القتلى", "${profile.totalKills}", Modifier.weight(1f))
+                StatCard("🎮 المباريات", "${profile.totalMatches}", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                StatCard("🎯 هيدشوت", "${profile.careerHeadshots()}", Modifier.weight(1f))
+                StatCard("💥 إجمالي الضرر", "${profile.careerDamage()}", Modifier.weight(1f))
+                StatCard("🔥 أفضل سلسلة", "${profile.careerBestStreak()}", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                StatCard("🧟 زومبي", "${profile.careerZombieKills()}", Modifier.weight(1f))
+                StatCard("🎯 قناصات", "${profile.careerSniperKills()}", Modifier.weight(1f))
+                StatCard("🎁 الدروبات", "${profile.careerDropsLooted()}", Modifier.weight(1f))
+            }
         }
 
         // Commander Leaderboard
@@ -758,209 +1045,45 @@ private fun CareerTab(
             }
         }
 
-        Text("أحدث المباريات", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        when (matchesState) {
-            UiState.Loading -> CircularProgressIndicator(color = AmberGold, modifier = Modifier.size(24.dp))
-            is UiState.Error -> Text(matchesState.message, color = TacticalCrimson)
-            is UiState.Success -> {
-                if (matchesState.data.isEmpty()) {
-                    Text("لم تلعب أي مباراة بعد — ابدأ أول معركة الآن!", color = Color.White.copy(alpha = 0.7f))
-                } else {
-                    matchesState.data.forEach { m ->
-                        val mapName = GameCatalog.MAPS.getOrNull(m.mapIndex.toInt())?.name ?: "غابة"
-                        Surface(
-                            color = Color(0x22FFFFFF),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+        if (!statsMasked) {
+            Text("أحدث المباريات", style = MaterialTheme.typography.titleMedium, color = AmberGold)
+            when (matchesState) {
+                UiState.Loading -> CircularProgressIndicator(color = AmberGold, modifier = Modifier.size(24.dp))
+                is UiState.Error -> Text(matchesState.message, color = TacticalCrimson)
+                is UiState.Success -> {
+                    if (matchesState.data.isEmpty()) {
+                        Text("لم تلعب أي مباراة بعد — ابدأ أول معركة الآن!", color = Color.White.copy(alpha = 0.7f))
+                    } else {
+                        matchesState.data.forEach { m ->
+                            val mapName = GameCatalog.MAPS.getOrNull(m.mapIndex.toInt())?.name ?: "غابة"
+                            Surface(
+                                color = Color(0x22FFFFFF),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column {
-                                    Text(
-                                        text = if (m.won) "🏆 فوز #1 • $mapName" else "💀 المركز #${m.rank} • $mapName",
-                                        color = if (m.won) AmberGold else Color.White,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                    Text(
-                                        text = "السلاح: ${m.weaponUsed} • ☠ ${m.kills}",
-                                        color = Color.White.copy(alpha = 0.75f),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = if (m.won) "🏆 فوز #1 • $mapName" else "💀 المركز #${m.rank} • $mapName",
+                                            color = if (m.won) AmberGold else Color.White,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Text(
+                                            text = "السلاح: ${m.weaponUsed} • ☠ ${m.kills}",
+                                            color = Color.White.copy(alpha = 0.75f),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    Text("+${m.coinsEarned} 🪙", color = AmberGold, fontWeight = FontWeight.Bold)
                                 }
-                                Text("+${m.coinsEarned} 🪙", color = AmberGold, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SettingsTab(profile: PlayerProfile, viewModel: GameViewModel) {
-    val st: GameSettings = profile.settingsObj()
-    val ctx = LocalContext.current
-    val displayMaxHz = remember(ctx) {
-        val act = ctx as? Activity
-        val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            act?.display
-        } else {
-            @Suppress("DEPRECATION")
-            act?.windowManager?.defaultDisplay
-        }
-        val active = disp?.mode
-        val modes = disp?.supportedModes?.filter {
-            active == null || (it.physicalWidth == active.physicalWidth && it.physicalHeight == active.physicalHeight)
-        }.orEmpty()
-        (modes.maxOfOrNull { it.refreshRate } ?: active?.refreshRate ?: 60f).roundToInt().coerceAtLeast(60)
-    }
-    val fpsOptions = remember(displayMaxHz) {
-        buildList {
-            add("30" to 30)
-            add("60" to 60)
-            add("90" to 90)
-            add("120" to 120)
-            if (displayMaxHz >= 140) add("144 ⚡" to 144)
-            if (displayMaxHz >= 160) add("165 ⚡" to 165)
-            if (displayMaxHz >= 300) add("360 ⚡" to 360)
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("🔥 الجرافيك والألوان (PUBG / CODM)", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        SettingRow("🖼️ جودة الرسومات", listOf("سلسة", "متوازنة", "HD عالية", "🔥 فائقة Ultra"), st.graphicsQuality) { v ->
-            viewModel.updateSettings(profile) { it.copy(graphicsQuality = v) }
-        }
-        SettingRow("🎨 نمط الألوان (Style)", listOf("كلاسيك", "ملون Vivid", "واقعي", "سينمائي CODM"), st.graphicsStyle) { v ->
-            viewModel.updateSettings(profile) { it.copy(graphicsStyle = v) }
-        }
-        SettingRowValues(
-            label = "🎞️ الفريمات (FPS)",
-            options = fpsOptions,
-            selected = st.fpsCap
-        ) { v ->
-            viewModel.updateSettings(profile) {
-                it.copy(fpsCap = v, fpsBoostMode = if (v >= 120) 1 else it.fpsBoostMode)
-            }
-        }
-        Text(
-            text = if (displayMaxHz >= 140) {
-                "🖥️ شاشة جهازك تدعم حتى ${displayMaxHz}Hz — أوضاع التردد الفائق مفعّلة فعلياً"
-            } else {
-                "🖥️ شاشة جهازك الحالية: ${displayMaxHz}Hz • 144 / 165 / 360 FPS تتفعل تلقائياً فقط على الشاشات الداعمة لها"
-            },
-            color = Color(0xFF5CE1FF),
-            style = MaterialTheme.typography.labelSmall
-        )
-        SettingRow(
-            label = "⚡ محرك السلاسة (FPS Boost)",
-            options = listOf("تلقائي ذكي Auto", "🚀 أقصى فريمات", "🖼️ دقة أصلية"),
-            selectedIndex = st.fpsBoostMode
-        ) { v ->
-            viewModel.updateSettings(profile) { it.copy(fpsBoostMode = v) }
-        }
-        SettingRow("📊 عرض عداد الفريمات", listOf("إخفاء", "إظهار"), if (st.showFps) 1 else 0) { v ->
-            viewModel.updateSettings(profile) { it.copy(showFps = v == 1) }
-        }
-
-        Text("🎯 التصويب والحساسية والجيروسكوب", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        SettingRow("🎯 مساعد التصويب", listOf("إيقاف", "متوسط", "قوي"), st.aimAssist) { v ->
-            viewModel.updateSettings(profile) { it.copy(aimAssist = v) }
-        }
-        SettingRow("🧭 الجيروسكوب (Gyroscope)", listOf("إيقاف", "مع المنظار ADS", "مفعّل دائماً"), st.gyroMode) { v ->
-            viewModel.updateSettings(profile) { it.copy(gyroMode = v) }
-        }
-        SettingRow("🔫 ضرب تلقائي لما العدو في المنتصف", listOf("إيقاف", "تشغيل"), if (st.autoFire) 1 else 0) { v ->
-            viewModel.updateSettings(profile) { it.copy(autoFire = v == 1) }
-        }
-        SettingRow("🖐️ حساسية الكاميرا", listOf("بطيئة", "عادية", "سريعة"), st.sensitivity) { v ->
-            viewModel.updateSettings(profile) { it.copy(sensitivity = v) }
-        }
-        SettingRow("🔭 حساسية المنظار (ADS)", listOf("بطيئة", "متوازنة", "سريعة"), st.adsSensitivity) { v ->
-            viewModel.updateSettings(profile) { it.copy(adsSensitivity = v) }
-        }
-        SettingRow("🔊 المؤثرات الصوتية", listOf("كتم", "تشغيل"), if (st.soundEnabled) 1 else 0) { v ->
-            viewModel.updateSettings(profile) { it.copy(soundEnabled = v == 1) }
-        }
-
-        Text("⚔️ تكتيك القتال والطقس والمهارات", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        SettingRow("🌤️ الطقس ووقت المعركة", listOf("☀️ مشمس", "🌅 غروب", "🌙 ليل", "🌧️ مطر", "🎲 تلقائي"), st.weatherMode) { v ->
-            viewModel.updateSettings(profile) { it.copy(weatherMode = v) }
-        }
-        SettingRow("📡 المهارة الخاصة (Operator)", listOf("📡 درون UAV", "🛡️ الدرع الحركي"), st.operatorSkill) { v ->
-            viewModel.updateSettings(profile) { it.copy(operatorSkill = v) }
-        }
-        SettingRow("🕺 الرقصة الافتراضية", GameCatalog.EMOTE_NAMES, st.equippedEmote) { v ->
-            viewModel.updateSettings(profile) { it.copy(equippedEmote = v) }
-        }
-        SettingRow("📦 اللوت والالتقاط التلقائي", listOf("إيقاف", "تشغيل"), if (st.autoLoot) 1 else 0) { v ->
-            viewModel.updateSettings(profile) { it.copy(autoLoot = v == 1) }
-        }
-        SettingRow("👀 أزرار الميل (Peek L/R)", listOf("إخفاء", "إظهار"), if (st.peekEnabled) 1 else 0) { v ->
-            viewModel.updateSettings(profile) { it.copy(peekEnabled = v == 1) }
-        }
-        SettingRow("⚡ زر التزحلق التكتيكي (Slide)", listOf("إخفاء", "إظهار"), if (st.slideButtonEnabled) 1 else 0) { v ->
-            viewModel.updateSettings(profile) { it.copy(slideButtonEnabled = v == 1) }
-        }
-
-        Text("🎮 شكل وأماكن المتحكمات (HUD)", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-        SettingRow("💠 تصميم أزرار التحكم", listOf("نيون دائري Pro", "مشطوف CODM", "كلاسيك PUBG"), st.hudStyle) { v ->
-            viewModel.updateSettings(profile) { it.copy(hudStyle = v) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { viewModel.startHudEditor() },
-                colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-                modifier = Modifier.testTag("edit_hud_button")
-            ) {
-                Text("تعديل أماكن الأزرار", fontWeight = FontWeight.Bold)
-            }
-            OutlinedButton(
-                onClick = { viewModel.resetHudOffsets() },
-                modifier = Modifier.testTag("reset_hud_button")
-            ) {
-                Text("إعادة الضبط", color = Color.White)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SettingRow(
-    label: String,
-    options: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            options.forEachIndexed { idx, name ->
-                ChoiceChip(name, selectedIndex == idx) { onSelect(idx) }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SettingRowValues(
-    label: String,
-    options: List<Pair<String, Int>>,
-    selected: Int,
-    onSelect: (Int) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            options.forEach { (name, value) ->
-                ChoiceChip(name, selected == value) { onSelect(value) }
             }
         }
     }
@@ -1004,7 +1127,7 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
     val streakDay = profile.dailyStreakDay()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // 5-Pass Selector Pill Bar
+        // 8-Pass Selector Pill Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1098,7 +1221,7 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
                 )
                 Text(
                     text = when (selectedPass) {
-                        PassKind.STORM, PassKind.HUNTER ->
+                        PassKind.STORM, PassKind.HUNTER, PassKind.LEGEND, PassKind.CYBER, PassKind.TITAN ->
                             "نقاط المسار: $ptsInLvl / ${PassMissionEngine.RP_PER_TIER} • كل مهمة تتجدد تلقائياً بتحدي مختلف تماماً!"
                         else ->
                             "نقاط الباس: $ptsInLvl / ${PassMissionEngine.RP_PER_TIER} للمستوى التالي • كل مهمة تتجدد فور استلامها!"
@@ -1151,7 +1274,7 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "📅 تسجيل الدخول اليومي (سلسلة $streakDay/7 أيام)",
+                            text = "📅 تسجيل الدخول اليومي ($streakDay/7)",
                             color = TacticalTeal,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 13.sp
@@ -1168,7 +1291,7 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
                                 .testTag("claim_daily_reward_button")
                         ) {
                             Text(
-                                text = if (claimedDailyToday) "✓ استلمت اليوم" else "🎁 استلام مكافأة اليوم",
+                                text = if (claimedDailyToday) "✓ استلمت اليوم" else "🎁 استلام اليوم",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
@@ -1190,16 +1313,15 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
                                     else -> Color(0x22FFFFFF)
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .border(
-                                        1.dp,
-                                        when {
-                                            isNext -> AmberGold
-                                            isPast -> Color(0xFF42E67C)
-                                            else -> Color.White.copy(alpha = 0.2f)
-                                        },
-                                        RoundedCornerShape(10.dp)
-                                    )
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    when {
+                                        isNext -> AmberGold
+                                        isPast -> Color(0xFF42E67C)
+                                        else -> Color.White.copy(alpha = 0.2f)
+                                    },
+                                    RoundedCornerShape(10.dp)
+                                )
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1216,7 +1338,7 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
             }
         }
 
-        // Visual Prize Path Node Trail on Prize Path
+        // Visual Prize Path Node Trail
         if (selectedPass == PassKind.PRIZE_PATH) {
             Text("🗺️ مسار محطات طريق الجائزة (اضغط لاستلام المحطة الجاهزة)", color = AmberGold, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
             Row(
@@ -1265,7 +1387,7 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
                             Text("محطة #$step", color = AmberGold, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
                             Text("🪙${stepReward.coins} • ⚡${stepReward.zzc}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             if (stepSkin != null) {
-                                Text("🎁 $stepSkin", color = Color(0xFF5CE1FF), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 1)
+                                Text("🎁 $stepSkin", color = Color(0xFF5CE1FF), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                             } else {
                                 Text("🔩 +${stepReward.materials} خامة", color = TacticalTeal, fontSize = 10.sp)
                             }
@@ -1443,93 +1565,5 @@ private fun RotatingMissionCard(
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
             )
         }
-    }
-}
-
-@Composable
-private fun PassRewardCard(
-    id: String,
-    title: String,
-    rewardText: String,
-    progress: Float,
-    completed: Boolean,
-    claimed: Boolean,
-    onClaim: () -> Unit
-) {
-    Surface(
-        color = if (claimed) Color(0x22203824) else Color(0x28FFFFFF),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                1.dp,
-                when {
-                    claimed -> Color(0xFF42E67C).copy(alpha = 0.55f)
-                    completed -> AmberGold
-                    else -> Color.White.copy(alpha = 0.18f)
-                },
-                RoundedCornerShape(12.dp)
-            )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Text("المكافأة: $rewardText", color = AmberGold, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = if (completed) Color(0xFF42E67C) else TacticalTeal,
-                    trackColor = Color.White.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-                )
-            }
-            when {
-                claimed -> {
-                    Text("✓ تم الاستلام", color = Color(0xFF6DFF6D), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                }
-                completed -> {
-                    Button(
-                        onClick = onClaim,
-                        colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-                        modifier = Modifier.testTag("claim_pass_$id")
-                    ) {
-                        Text("استلام 🎁", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
-                    }
-                }
-                else -> {
-                    Text("🔒 قيد التقدم", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChoiceChip(
-    label: String,
-    selected: Boolean,
-    tag: String? = null,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) AmberGold else Color(0x33FFFFFF))
-            .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .let { mod -> if (tag != null) mod.testTag(tag) else mod }
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) Color.Black else Color.White,
-            fontWeight = FontWeight.Bold
-        )
     }
 }

@@ -69,6 +69,8 @@ class GlWorldRenderer(
     @Volatile var graphicsQuality = 3
     @Volatile var graphicsStyle = 1
     @Volatile var fpsBoostMode = 1 // 0=Auto, 1=MaxFPS, 2=NativeFullRes
+    @Volatile var shadowsEnabled = true
+    @Volatile var bloomEffects = true
 
     private lateinit var opaqueShader: ShaderHandles
     private lateinit var alphaShader: ShaderHandles
@@ -1269,11 +1271,13 @@ class GlWorldRenderer(
         for (ci in 0 until renderSnap.carCount) {
             val car = renderSnap.cars[ci]
             if (abs(car.x - px) < 55f && abs(car.z - pz) < 55f) {
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, car.x, car.groundY + 0.03f, car.z)
-                Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-                Matrix.scaleM(modelMatrix, 0, if (car.vehicleType == 1) 1.2f else 2.4f, 1f, if (car.vehicleType == 1) 2.5f else 4.2f)
-                drawMesh(shadowDiscMesh, modelMatrix, "#000000", alpha = 0.42f)
+                if (shadowsEnabled) {
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, car.x, car.groundY + 0.03f, car.z)
+                    Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+                    Matrix.scaleM(modelMatrix, 0, if (car.vehicleType == 1) 1.2f else 2.4f, 1f, if (car.vehicleType == 1) 2.5f else 4.2f)
+                    drawMesh(shadowDiscMesh, modelMatrix, "#000000", alpha = 0.42f)
+                }
 
                 if (!car.destroyed && car.vehicleType != 3 && (wKind != 0 || nvg)) {
                     val beamAlpha = if (wKind == 2 || nvg) 0.16f else 0.08f
@@ -1571,6 +1575,7 @@ class GlWorldRenderer(
     }
 
     private fun drawShadowDisc(x: Float, z: Float, yWorld: Float, groundY: Float, scale: Float) {
+        if (!shadowsEnabled) return
         val alt = (yWorld - groundY).coerceAtLeast(0f)
         val fade = (1f - alt / 12f).coerceIn(0f, 1f)
         if (fade <= 0.02f) return
@@ -2613,10 +2618,12 @@ class GlWorldRenderer(
         val rgb = parseRgbCached(colorHex)
         GLES20.glUniform4f(sh.uColor, rgb[0], rgb[1], rgb[2], alpha)
 
-        if (sh.uEmissive >= 0 && emissiveHex != sh.lastEmissive) {
+        val emKey = if (bloomEffects) "$emissiveHex:1" else "$emissiveHex:0"
+        if (sh.uEmissive >= 0 && emKey != sh.lastEmissive) {
             val emRgb = parseRgbCached(emissiveHex, Color.BLACK)
-            GLES20.glUniform3f(sh.uEmissive, emRgb[0], emRgb[1], emRgb[2])
-            sh.lastEmissive = emissiveHex
+            val emMul = if (bloomEffects) 1.0f else 0.22f
+            GLES20.glUniform3f(sh.uEmissive, emRgb[0] * emMul, emRgb[1] * emMul, emRgb[2] * emMul)
+            sh.lastEmissive = emKey
         }
         if (sh.uUvOffset >= 0 && uvOffsetX != sh.lastUvOffX) {
             GLES20.glUniform2f(sh.uUvOffset, uvOffsetX, 0f)

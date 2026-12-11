@@ -295,14 +295,20 @@ class GameViewModel(
     private fun publishCurrentPresence(online: Boolean, overrideStatus: String? = null) {
         if (!isOnlineAvailable) return
         val profile = (profileState.value as? UiState.Success)?.data ?: return
-        val status = overrideStatus ?: when {
-            !online -> "offline"
-            _inMatch.value -> "playing"
-            else -> "lobby"
+        val hideOnline = profile.settingsObj().hideOnlineStatus
+        val effectiveOnline = online && !hideOnline
+        val status = if (hideOnline) {
+            "offline"
+        } else {
+            overrideStatus ?: when {
+                !online -> "offline"
+                _inMatch.value -> "playing"
+                else -> "lobby"
+            }
         }
-        val roomCode = _activeRoomCode.value.orEmpty()
+        val roomCode = if (hideOnline) "" else _activeRoomCode.value.orEmpty()
         viewModelScope.launch {
-            socialRepository.updatePresence(profile, online = online, activityStatus = status, roomCode = roomCode)
+            socialRepository.updatePresence(profile, online = effectiveOnline, activityStatus = status, roomCode = roomCode)
         }
     }
 
@@ -664,6 +670,13 @@ class GameViewModel(
                 val elite = ((curB ushr 20) and 1L) == 1L
                 pity["_pp_b"] = PlayerProfile.packPassPointsB(hp, elite)
             }
+            PassKind.LEGEND, PassKind.CYBER, PassKind.TITAN -> {
+                val curD = (pity["_pp_d"] as? Number)?.toLong() ?: 0L
+                val lp = ((curD ushr 0) and 0xFFFFFL) + (if (passKind == PassKind.LEGEND) delta else 0L)
+                val cp = ((curD ushr 20) and 0xFFFFFL) + (if (passKind == PassKind.CYBER) delta else 0L)
+                val tp = ((curD ushr 40) and 0xFFFFFL) + (if (passKind == PassKind.TITAN) delta else 0L)
+                pity["_pp_d"] = PlayerProfile.packPassPointsD(lp, cp, tp)
+            }
         }
     }
 
@@ -765,14 +778,23 @@ class GameViewModel(
         val upgrades = profile.weaponUpgrades.toMutableMap()
         val pity = profile.suitPity.toMutableMap()
 
-        if (passKind == PassKind.ROYALE) {
-            upgrades["_rp_tclm"] = nextTier.toLong()
-        } else {
-            val bp = if (passKind == PassKind.BONUS) nextTier else profile.passTierClaimed("bp")
-            val pp = if (passKind == PassKind.PRIZE_PATH) nextTier else profile.passTierClaimed("pp")
-            val sp = if (passKind == PassKind.STORM) nextTier else profile.passTierClaimed("sp")
-            val hp = if (passKind == PassKind.HUNTER) nextTier else profile.passTierClaimed("hp")
-            pity["_pp_c"] = PlayerProfile.packPassClaimed(bp, pp, sp, hp)
+        when (passKind) {
+            PassKind.ROYALE -> {
+                upgrades["_rp_tclm"] = nextTier.toLong()
+            }
+            PassKind.BONUS, PassKind.PRIZE_PATH, PassKind.STORM, PassKind.HUNTER -> {
+                val bp = if (passKind == PassKind.BONUS) nextTier else profile.passTierClaimed("bp")
+                val pp = if (passKind == PassKind.PRIZE_PATH) nextTier else profile.passTierClaimed("pp")
+                val sp = if (passKind == PassKind.STORM) nextTier else profile.passTierClaimed("sp")
+                val hp = if (passKind == PassKind.HUNTER) nextTier else profile.passTierClaimed("hp")
+                pity["_pp_c"] = PlayerProfile.packPassClaimed(bp, pp, sp, hp)
+            }
+            PassKind.LEGEND, PassKind.CYBER, PassKind.TITAN -> {
+                val lp = if (passKind == PassKind.LEGEND) nextTier else profile.passTierClaimed("lp")
+                val cp = if (passKind == PassKind.CYBER) nextTier else profile.passTierClaimed("cp")
+                val tp = if (passKind == PassKind.TITAN) nextTier else profile.passTierClaimed("tp")
+                pity["_pp_e"] = PlayerProfile.packPassClaimedE(lp, cp, tp)
+            }
         }
         val nextOwned = if (reward.bonusSkinId != null) {
             (profile.ownedSkins + reward.bonusSkinId).distinct()
@@ -890,8 +912,38 @@ class GameViewModel(
     }
 
     fun updateSettings(profile: PlayerProfile, transform: (GameSettings) -> GameSettings) {
+        val prevHide = profile.settingsObj().hideOnlineStatus
         val updated = transform(profile.settingsObj())
         updateFields(mapOf("settings" to updated.toFirestoreMap()))
+        if (updated.hideOnlineStatus != prevHide && isOnlineAvailable) {
+            viewModelScope.launch {
+                socialRepository.updatePresence(
+                    profile,
+                    online = !updated.hideOnlineStatus,
+                    activityStatus = if (updated.hideOnlineStatus) "offline" else if (_inMatch.value) "playing" else "lobby",
+                    roomCode = if (updated.hideOnlineStatus) "" else _activeRoomCode.value.orEmpty()
+                )
+            }
+        }
+    }
+
+    fun resetSettingsToDefaults() {
+        updateFields(
+            mapOf("settings" to PlayerProfile.defaultSettingsMap()),
+            successMsg = "🔄 تمت استعادة الإعدادات الافتراضية"
+        )
+    }
+
+    fun updateDisplayName(rawName: String) {
+        val clean = rawName.trim().take(24)
+        if (clean.length < 2) {
+            _bannerMessage.value = "⚠️ الاسم يجب أن يكون حرفين على الأقل"
+            return
+        }
+        updateFields(
+            mapOf("displayName" to clean),
+            successMsg = "✅ تم تغيير اسم القائد إلى: $clean"
+        )
     }
 
     fun saveHudOffset(
@@ -1266,6 +1318,9 @@ class GameViewModel(
         val earnedPp = (kills * 10L + snap.matchDropsLooted * 35L + (if (won) 60L else 20L)).coerceAtLeast(15L)
         val earnedSp = (kills * 12L + snap.matchHeadshots * 14L + snap.matchMaxStreak * 18L + (if (won) 45L else 10L)).coerceAtLeast(15L)
         val earnedHp = (snap.matchZombieKills * 10L + snap.matchSniperKills * 16L + snap.matchDropsLooted * 30L + kills * 6L + 20L).coerceAtLeast(20L)
+        val earnedLp = (kills * 14L + snap.matchMaxStreak * 20L + (if (won) 70L else 15L)).coerceAtLeast(15L)
+        val earnedCp = (kills * 11L + snap.matchHeadshots * 16L + snap.matchDamage.toLong() / 50L + 15L).coerceAtLeast(15L)
+        val earnedTp = (snap.matchDropsLooted * 35L + snap.matchZombieKills * 10L + (if (won) 60L else 20L) + kills * 8L).coerceAtLeast(20L)
 
         val updatedSuitPity = PlayerProfile.compactLongMap(
             profile.suitPity.toMutableMap().apply {
@@ -1280,6 +1335,9 @@ class GameViewModel(
                 applyPassPoints(this, profile, PassKind.PRIZE_PATH, earnedPp)
                 applyPassPoints(this, profile, PassKind.STORM, earnedSp)
                 applyPassPoints(this, profile, PassKind.HUNTER, earnedHp)
+                applyPassPoints(this, profile, PassKind.LEGEND, earnedLp)
+                applyPassPoints(this, profile, PassKind.CYBER, earnedCp)
+                applyPassPoints(this, profile, PassKind.TITAN, earnedTp)
             }
         )
 

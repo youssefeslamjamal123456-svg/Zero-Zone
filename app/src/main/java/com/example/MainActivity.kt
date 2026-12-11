@@ -349,6 +349,8 @@ private fun ZoneZeroGameHost(
             renderer.graphicsQuality = st.graphicsQuality
             renderer.graphicsStyle = st.graphicsStyle
             renderer.fpsBoostMode = st.fpsBoostMode
+            renderer.shadowsEnabled = st.shadowsEnabled
+            renderer.bloomEffects = st.bloomEffects
             renderer.lobbyPreview = viewModel.currentLobbyPreview(profile)
             applyDisplayAndSurfaceFrameRate(
                 act = context as? Activity,
@@ -359,7 +361,10 @@ private fun ZoneZeroGameHost(
         renderer.isMatchMode = inMatch && !isEditingHud
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val profile = (profileState as? UiState.Success)?.data
+    val appLayoutDir = if ((profile?.settingsObj()?.language ?: 0) == 0) LayoutDirection.Rtl else LayoutDirection.Ltr
+    CompositionLocalProvider(LocalLayoutDirection provides appLayoutDir) {
+        Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
@@ -443,6 +448,7 @@ private fun ZoneZeroGameHost(
                 viewModel = viewModel,
                 billingManager = billingManager
             )
+        }
         }
     }
 }

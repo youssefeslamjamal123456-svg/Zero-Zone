@@ -223,13 +223,17 @@ data class BulletEntity(
     var prevX: Float = x,
     var prevY: Float = y,
     var prevZ: Float = z,
-    val vx: Float,
+    var vx: Float,
     var vy: Float,
-    val vz: Float,
+    var vz: Float,
     val yaw: Float,
     val speed: Float,
     var life: Float,
+    val totalLife: Float = life,
     val damage: Float,
+    val weaponType: String = "a",
+    val gravity: Float = 2.6f,
+    val drag: Float = 0.08f,
     val ownerIsPlayer: Boolean,
     val ownerBotIndex: Int,
     val headshotBias: Boolean = false,
@@ -479,7 +483,9 @@ data class HudSnapshot(
     val carNitroPct: Float = 1f,
     val nitroActive: Boolean = false,
     val holdBreathPct: Float = 1f,
-    val holdBreathActive: Boolean = false
+    val holdBreathActive: Boolean = false,
+    val adrenalineActive: Boolean = false,
+    val sprintMomentum: Float = 0f
 )
 
 class BotRenderData(
@@ -689,6 +695,10 @@ class BattleSimulation {
     private var holdBreathFuel = 100f
     @Volatile private var holdBreathRequested = false
     private var holdBreathActiveNow = false
+    private var sprintMomentum = 0f
+    private var adrenalineTimer = 0f
+    private var consecutiveShots = 0
+    private var recoilResetTimer = 0f
 
     private var zombieWave = 0
     private var nextZombieWaveTimer = 0f
@@ -852,7 +862,6 @@ class BattleSimulation {
     private fun applyPlayerDamageLocked(rawDamage: Float, isHeadshot: Boolean = false) {
         var dmg = rawDamage * (if (config.perkIndex == 1) 0.8f else 1f)
         if (kineticShieldTimer > 0f) dmg *= 0.35f
-        if (kineticShieldTimer > 0f) dmg *= 0.35f
         if (isHeadshot && player.helmetDurability > 0f) {
             val absorbPct = when (player.helmetLevel) {
                 3 -> 0.55f
@@ -985,6 +994,10 @@ class BattleSimulation {
             holdBreathFuel = 100f
             holdBreathRequested = false
             holdBreathActiveNow = false
+            sprintMomentum = 0f
+            adrenalineTimer = 0f
+            consecutiveShots = 0
+            recoilResetTimer = 0f
             matchHeadshots = 0
             matchDamageDealt = 0f
             matchZombieKills = 0
@@ -1519,6 +1532,29 @@ class BattleSimulation {
             crouchToggled = true
             proneToggled = false
             enqueueSoundLocked(SfxType.SLIDE_VAULT)
+            val dustCount = when (config.settings.particlesLevel) {
+                0 -> 0
+                1 -> 3
+                else -> 6
+            }
+            for (k in 0 until dustCount) {
+                spawnParticleLocked(
+                    ParticleFx(
+                        x = player.x + r(-0.35f, 0.35f),
+                        y = player.y + 0.10f,
+                        z = player.z + r(-0.35f, 0.35f),
+                        vx = -fx * r(1.5f, 3.6f) + r(-0.9f, 0.9f),
+                        vy = r(0.5f, 1.8f),
+                        vz = -fz * r(1.5f, 3.6f) + r(-0.9f, 0.9f),
+                        maxAge = 0.36f,
+                        size = if (k < 2) 0.08f else 0.22f,
+                        kind = if (k < 2) 2 else 3,
+                        colorHex = if (k < 2) "#ffd27a" else "#b8ae9c",
+                        emissiveHex = if (k < 2) "#ff8822" else "#000000",
+                        gravity = if (k < 2) 10f else -0.4f
+                    )
+                )
+            }
         }
     }
 
@@ -2133,6 +2169,9 @@ class BattleSimulation {
             carDriftTimer = max(0f, carDriftTimer - dt)
             slideCooldown = max(0f, slideCooldown - dt)
             slidingTimer = max(0f, slidingTimer - dt)
+            adrenalineTimer = max(0f, adrenalineTimer - dt)
+            recoilResetTimer = max(0f, recoilResetTimer - dt)
+            if (recoilResetTimer <= 0f) consecutiveShots = 0
             operatorSkillCooldown = max(0f, operatorSkillCooldown - dt)
             operatorSkillActiveTimer = max(0f, operatorSkillActiveTimer - dt)
             kineticShieldTimer = max(0f, kineticShieldTimer - dt)
@@ -2309,7 +2348,7 @@ class BattleSimulation {
         explosions.add(ExplosionFx(x, gy + 0.5f, z))
         enqueueSoundLocked(SfxType.EXPLOSION)
         val distToPlayer = hypot(player.x - x, player.z - z)
-        if (distToPlayer < 30f) {
+        if (distToPlayer < 30f && config.settings.cameraShakeEnabled) {
             cameraShake = max(cameraShake, (1f - distToPlayer / 30f) * 0.55f)
         }
         for (p in 0 until 20) {
@@ -2684,18 +2723,46 @@ class BattleSimulation {
             nitroFuel = min(100f, nitroFuel + 12f * dt)
         }
         val vehicleMaxSpeed = if (nitroActiveNow) baseVehicleMaxSpeed * 1.42f else baseVehicleMaxSpeed
+        val hasMoveInput = (abs(ix) + abs(iy)) > 0.08f
+        val dirSpeedMul = when {
+            !hasMoveInput -> 1.0f
+            iy < -0.15f -> 0.72f
+            iy < 0.35f -> 0.84f
+            else -> 1.0f
+        }
+        val weaponWeightMul = when (GameCatalog.gunType(player.weaponId)) {
+            "p", "s" -> 1.05f
+            "a" -> 1.0f
+            "n", "d" -> 0.94f
+            "l" -> 0.86f
+            else -> if (player.weaponId == 49 || player.weaponId == 52) 0.86f else 0.96f
+        }
+        val wantsSprint = hasMoveInput && iy > 0.45f && !aiming && !proneToggled && !crouchToggled &&
+            !player.knocked && !inWater && !player.inPlane && !player.freefalling &&
+            (config.settings.autoSprint || autoRun || iy > 0.85f)
+        sprintMomentum = if (wantsSprint) {
+            min(1f, sprintMomentum + dt * 1.4f)
+        } else {
+            max(0f, sprintMomentum - dt * 2.8f)
+        }
+        val sprintRampMul = if (wantsSprint) (0.88f + sprintMomentum * 0.24f) else 0.86f
+        val landingSlowMul = if (player.landingDip > 0.04f) (1f - player.landingDip * 1.1f).coerceIn(0.64f, 1f) else 1f
+        val adrenalineMul = if (adrenalineTimer > 0f) 1.14f else 1f
+        val onFootMul = if (drivingCar != null || player.inPlane || player.freefalling) 1f else {
+            dirSpeedMul * weaponWeightMul * sprintRampMul * landingSlowMul * adrenalineMul
+        }
         val baseSpeed = when {
             player.inPlane -> 0f
             player.freefalling -> if (player.parachuteOpen) 15f else 24f
             drivingCar != null -> vehicleMaxSpeed
             player.knocked -> 1.9f
-            slidingTimer > 0f -> 12.8f
+            slidingTimer > 0f -> 13.0f
             inWater -> 4.3f
             proneToggled -> 2.3f
             player.crouching -> 4.0f
             aiming -> 4.8f
             else -> 7.8f
-        } * (if (config.perkIndex == 0) 1.12f else 1f) * boostSpeedMul
+        } * onFootMul * (if (config.perkIndex == 0) 1.12f else 1f) * boostSpeedMul
 
         if (drivingCar != null) {
             val throttle = if (nitroActiveNow && abs(throttleCheck) < 0.1f) 1f else throttleCheck
@@ -3223,15 +3290,28 @@ class BattleSimulation {
     }
 
     private fun updateBulletsLocked(dt: Float) {
+        val particleLevel = config.settings.particlesLevel
         for (i in bullets.indices.reversed()) {
             val b = bullets[i]
             val p0x = b.x; val p0y = b.y; val p0z = b.z
             b.prevX = p0x; b.prevY = p0y; b.prevZ = p0z
+            val dragMul = (1f - b.drag * dt).coerceIn(0.82f, 1f)
+            b.vx *= dragMul
+            b.vz *= dragMul
             b.x += b.vx * dt
-            b.vy -= (if (b.isExplosive) 6.5f else 3.2f) * dt
+            b.vy -= (if (b.isExplosive) 7.8f else b.gravity) * dt
             b.y += b.vy * dt
             b.z += b.vz * dt
             b.life -= dt
+
+            val elapsedFrac = (1f - (b.life / max(0.05f, b.totalLife))).coerceIn(0f, 1f)
+            val falloff = when (b.weaponType) {
+                "n", "d" -> if (elapsedFrac < 0.65f) 1.0f else (1.0f - (elapsedFrac - 0.65f) * 0.50f).coerceAtLeast(0.80f)
+                "g" -> (1.0f - elapsedFrac * 0.48f).coerceAtLeast(0.48f)
+                "p", "s" -> (1.0f - elapsedFrac * 0.42f).coerceAtLeast(0.54f)
+                else -> (1.0f - elapsedFrac * 0.28f).coerceAtLeast(0.70f)
+            }
+            val effectiveDmg = b.damage * falloff
 
             if (b.isFlare && b.life <= 0.1f) {
                 flareSkies.add(FlareSkyFx(b.x.coerceIn(25f, mapSize - 25f), max(b.y, 40f), b.z.coerceIn(25f, mapSize - 25f), timer = 3.6f))
@@ -3271,7 +3351,7 @@ class BattleSimulation {
                 for (barrel in barrels) {
                     if (barrel.exploded) continue
                     if (segmentHitsCylinder(p0x, p0y, p0z, b.x, b.y, b.z, barrel.x, barrel.groundY, barrel.groundY + 1.45f, barrel.z, 0.72f) != null) {
-                        barrel.hp -= b.damage
+                        barrel.hp -= effectiveDmg
                         dead = true
                         hitObstacle = true
                         if (barrel.hp <= 0f) {
@@ -3285,7 +3365,7 @@ class BattleSimulation {
             // Check Patrolling Helicopter
             if (!dead && b.ownerIsPlayer && helicopter.active) {
                 if (segmentHitsCylinder(p0x, p0y, p0z, b.x, b.y, b.z, helicopter.x, helicopter.y - 2.2f, helicopter.y + 2.5f, helicopter.z, 4.2f) != null) {
-                    val dmg = if (b.isExplosive) 240f else b.damage
+                    val dmg = if (b.isExplosive) 240f else effectiveDmg
                     helicopter.hp -= dmg
                     matchDamageDealt += dmg
                     hitmarkerTimer = 0.25f
@@ -3308,7 +3388,7 @@ class BattleSimulation {
                 for (car in cars) {
                     if (car.destroyed || car === drivingCar && b.ownerIsPlayer) continue
                     if (segmentHitsCylinder(p0x, p0y, p0z, b.x, b.y, b.z, car.x, car.groundY, car.groundY + 1.7f, car.z, 1.8f) != null) {
-                        car.hp -= if (b.isExplosive) 160f else b.damage * 0.75f
+                        car.hp -= if (b.isExplosive) 160f else effectiveDmg * 0.75f
                         dead = true
                         hitObstacle = true
                         if (car.hp <= 0f) {
@@ -3331,14 +3411,19 @@ class BattleSimulation {
                     )
                     if (hitY != null) {
                         val isHead = hitY >= player.y + player.stanceHeight - 0.34f
-                        applyPlayerDamageLocked(b.damage, isHeadshot = isHead)
+                        val isLimb = hitY < player.y + player.stanceHeight * 0.44f
+                        val zoneDmg = effectiveDmg * (if (isHead) 1.50f else if (isLimb) 0.78f else 1.0f)
+                        applyPlayerDamageLocked(zoneDmg, isHeadshot = isHead)
                         player.hitFlinch = 0.22f
                         damageFlash = 0.34f
                         damageSourceAngle = atan2(p0x - player.x, p0z - player.z)
                         damageSourceTimer = 1.15f
-                        cameraShake = max(cameraShake, 0.22f)
+                        if (config.settings.cameraShakeEnabled) {
+                            cameraShake = max(cameraShake, 0.22f)
+                        }
                         enqueueSoundLocked(SfxType.FLESH_HIT)
-                        for (k in 0 until 4) {
+                        val pBloodCount = when (particleLevel) { 0 -> 1; 1 -> 2; else -> 4 }
+                        for (k in 0 until pBloodCount) {
                             spawnParticleLocked(
                                 ParticleFx(
                                     x = b.x, y = hitY, z = b.z,
@@ -3387,14 +3472,17 @@ class BattleSimulation {
                         )
                         if (hitY != null) {
                             val geomHead = hitY >= targetBot.y + hitTop - 0.55f
+                            val isLimb = hitY < targetBot.y + hitTop * 0.42f
                             val isHead = b.ownerIsPlayer && (geomHead || (b.headshotBias && rng.nextFloat() < 0.28f))
-                            val dmg = b.damage * (if (isHead) 1.75f else 1f)
+                            val zoneMul = if (isHead) 2.0f else if (isLimb) 0.78f else 1.05f
+                            val dmg = effectiveDmg * zoneMul
                             targetBot.hp -= dmg
-                            targetBot.hitFlinch = if (isHead) 0.40f else 0.24f
+                            targetBot.hitFlinch = if (isHead) 0.42f else 0.24f
                             dead = true
                             hitObstacle = false
                             if (hypot(targetBot.x - player.x, targetBot.z - player.z) < 85f) {
-                                val particleCount = if (isHead) 8 else 4
+                                val baseCount = if (isHead) 8 else 4
+                                val particleCount = when (particleLevel) { 0 -> 1; 1 -> max(2, baseCount / 2); else -> baseCount }
                                 for (k in 0 until particleCount) {
                                     val isGoldSpark = isHead && k < 3
                                     spawnParticleLocked(
@@ -3444,11 +3532,14 @@ class BattleSimulation {
                         )
                         if (hitY != null) {
                             val geomHead = hitY >= rp.y + rpH - 0.36f
+                            val isLimb = hitY < rp.y + rpH * 0.42f
                             val isHead = geomHead || (b.headshotBias && rng.nextFloat() < 0.28f)
-                            val dmg = (b.damage * (if (isHead) 1.75f else 1f)).toInt().coerceIn(1, 160)
+                            val zoneMul = if (isHead) 2.0f else if (isLimb) 0.78f else 1.05f
+                            val dmg = (effectiveDmg * zoneMul).toInt().coerceIn(1, 160)
                             dead = true
                             hitObstacle = false
-                            for (k in 0 until 5) {
+                            val bloodN = when (particleLevel) { 0 -> 1; 1 -> 3; else -> 5 }
+                            for (k in 0 until bloodN) {
                                 spawnParticleLocked(
                                     ParticleFx(
                                         x = b.x, y = hitY, z = b.z,
@@ -3473,7 +3564,7 @@ class BattleSimulation {
                                 kills++
                                 val distM = hypot(rp.x - player.x, rp.z - player.z)
                                 if (distM > longestKillDist) longestKillDist = distM
-                                recordPlayerKillBannerLocked(rp.displayName, wName, isHead)
+                                recordPlayerKillBannerLocked(rp.displayName, wName, isHead, distM)
                                 addLootLocked(rp.x, rp.z, -5, storedWeaponId = rp.weaponId, storedCoins = 55)
                                 killFeed.add(0, KillFeedEntry("${player.name} [$wName] ➔ ${rp.displayName}", isPlayer = true))
                                 if (killFeed.size > 4) killFeed.removeAt(killFeed.lastIndex)
@@ -3493,7 +3584,8 @@ class BattleSimulation {
                 if (b.ownerIsPlayer || hypot(b.x - player.x, b.z - player.z) < 28f) {
                     enqueueSoundLocked(SfxType.BULLET_IMPACT)
                 }
-                for (k in 0 until 4) {
+                val impN = when (particleLevel) { 0 -> 1; 1 -> 2; else -> 4 }
+                for (k in 0 until impN) {
                     val isSpark = k < 2
                     spawnParticleLocked(
                         ParticleFx(
@@ -3575,9 +3667,10 @@ class BattleSimulation {
         }
         camFov += (targetFov - camFov) * min(1f, dt * 10f)
 
-        val scopeSwayOn = aiming && (player.equippedScope >= 2 || spec.scopeType == "s") && !holdBreathActiveNow
-        val swayPitch = if (scopeSwayOn) sin(matchTime * 1.9f) * 0.0085f else 0f
-        val swayYaw = if (scopeSwayOn) cos(matchTime * 1.45f) * 0.0095f else 0f
+        val scopeSwayOn = aiming && !holdBreathActiveNow
+        val swayAmp = if (player.equippedScope >= 2 || spec.scopeType == "s") 0.0085f else 0.0028f
+        val swayPitch = if (scopeSwayOn) sin(matchTime * 1.9f) * swayAmp else 0f
+        val swayYaw = if (scopeSwayOn) cos(matchTime * 1.45f) * (swayAmp * 1.12f) else 0f
         val effectivePitch = (pitch - recoilPitch + swayPitch).coerceIn(-0.42f, 0.72f)
         val effYaw = player.yaw + recoilYaw + swayYaw
         val fx = sin(effYaw)
@@ -3597,8 +3690,9 @@ class BattleSimulation {
         val eyeY = py + player.stanceHeight - player.landingDip * 0.85f + slideOffset
         val lean = leanInput.coerceIn(-1f, 1f) * 1.1f
         val isF1 = (firstPerson || (aiming && (player.equippedScope >= 2 || spec.scopeType == "s"))) && drivingCar == null
-        val shakeX = if (cameraShake > 0.005f) sin(matchTime * 65f) * cameraShake * 0.12f else 0f
-        val shakeY = if (cameraShake > 0.005f) cos(matchTime * 53f) * cameraShake * 0.10f else 0f
+        val shakeAllowed = config.settings.cameraShakeEnabled
+        val shakeX = if (shakeAllowed && cameraShake > 0.005f) sin(matchTime * 65f) * cameraShake * 0.12f else 0f
+        val shakeY = if (shakeAllowed && cameraShake > 0.005f) cos(matchTime * 53f) * cameraShake * 0.10f else 0f
         val strideBob = if (!player.freefalling && !player.inPlane && drivingCar == null && player.moveSpeed > 2f && slidingTimer <= 0f) {
             sin(player.walkPhase * 2f) * (if (aiming) 0.007f else 0.024f)
         } else 0f
@@ -3756,12 +3850,18 @@ class BattleSimulation {
             }
         }
 
+        val gunType = GameCatalog.gunType(e.weaponId)
         val df = config.difficulty.coerceIn(0, 2)
         val botRateMul = floatArrayOf(1.8f, 1.2f, 0.9f)[df]
         val botDmgMul = floatArrayOf(0.7f, 1f, 1.2f)[df]
         e.cooldown = w.cooldown * (if (!isPlayer) botRateMul else 1f)
         e.kick = 0.16f
         e.muzzleFlashTimer = 0.085f
+
+        if (isPlayer) {
+            consecutiveShots = (consecutiveShots + 1).coerceAtMost(24)
+            recoilResetTimer = 0.30f
+        }
 
         val bulletSpeed = when (e.weaponId) {
             49 -> 54f
@@ -3772,12 +3872,24 @@ class BattleSimulation {
             in 12..19, in 34..48 -> 218f
             else -> 182f
         }
+        val bulletGravity = when (e.weaponId) {
+            49, 50, 52 -> 9.2f
+            in 26..33, 14 -> 1.6f
+            in 12..19, in 34..40, in 42..48 -> 2.4f
+            else -> 4.1f
+        }
+        val bulletDrag = when (gunType) {
+            "n" -> 0.03f
+            "d" -> 0.05f
+            "a", "l" -> 0.08f
+            else -> 0.16f
+        }
         val upFactor = if (isPlayer) {
             GameCatalog.upgradeDamageMultiplier(config.weaponSkinId, config.upgrades)
         } else 1f
         val dmg = w.damage * (if (!isPlayer) botDmgMul else 1f) * upFactor
 
-        // Realistic stance, ADS, Scope & Attachment recoil/spread scaling
+        // Realistic stance, ADS, Scope, Attachments, Airborne & Sustained Fire recoil/spread scaling
         val stanceScale = when {
             e.prone -> 0.50f
             e.crouching -> 0.70f
@@ -3795,7 +3907,12 @@ class BattleSimulation {
         val gripScale = if (isPlayer && e.hasForegrip) 0.68f else 1f
         val compScale = if (isPlayer && e.hasCompensator) 0.62f else 1f
         val steadyScale = if (isPlayer && aiming && holdBreathActiveNow) 0.42f else 1f
-        val spreadScale = (stanceScale * adsScale * gripScale * steadyScale) + (if (isPlayer) crosshairBloom * 0.32f * gripScale * steadyScale else 0f)
+        val shotSeqScale = if (isPlayer) {
+            if (consecutiveShots == 1) 0.62f else (1f + min(8, consecutiveShots - 1) * 0.085f)
+        } else 1f
+        val airborneScale = if (isPlayer && e.y > TerrainField.heightAt(e.x, e.z, config.mapIndex) + 0.25f) 1.55f else 1f
+        val spreadScale = (stanceScale * adsScale * gripScale * steadyScale * shotSeqScale * airborneScale) +
+            (if (isPlayer) crosshairBloom * 0.32f * gripScale * steadyScale else 0f)
 
         val muzzleX = e.x + sin(e.yaw) * 0.75f
         val muzzleY = (if (e.prone) 0.40f else if (e.crouching) 1.05f else 1.42f) + e.y
@@ -3814,6 +3931,7 @@ class BattleSimulation {
             floatArrayOf(fx, 0f, fz, e.yaw)
         }
 
+        val bulletLife = w.range / bulletSpeed
         for (i in 0 until w.pellets) {
             val yawJitter = r(-w.spread * spreadScale, w.spread * spreadScale)
             val pitchJitter = r(-w.spread * spreadScale * 0.7f, w.spread * spreadScale * 0.7f)
@@ -3835,8 +3953,12 @@ class BattleSimulation {
                     vz = vz,
                     yaw = finalYaw,
                     speed = bulletSpeed,
-                    life = w.range / bulletSpeed,
+                    life = bulletLife,
+                    totalLife = bulletLife,
                     damage = dmg,
+                    weaponType = gunType,
+                    gravity = bulletGravity,
+                    drag = bulletDrag,
                     ownerIsPlayer = isPlayer,
                     ownerBotIndex = botIndex,
                     headshotBias = isPlayer && (aiming || e.equippedScope >= 2),
@@ -3847,7 +3969,8 @@ class BattleSimulation {
         }
 
         // Eject spinning brass casing + subtle barrel smoke near player
-        if (isPlayer || hypot(e.x - player.x, e.z - player.z) < 35f) {
+        val pLvl = config.settings.particlesLevel
+        if (pLvl > 0 && (isPlayer || hypot(e.x - player.x, e.z - player.z) < 35f)) {
             val rightX = -cos(e.yaw)
             val rightZ = sin(e.yaw)
             spawnParticleLocked(
@@ -3866,7 +3989,7 @@ class BattleSimulation {
                     gravity = 13f
                 )
             )
-            if (!spec.suppressed) {
+            if (!spec.suppressed && pLvl >= 2) {
                 spawnParticleLocked(
                     ParticleFx(
                         x = e.x + sin(e.yaw) * 1.05f,
@@ -3886,16 +4009,22 @@ class BattleSimulation {
         }
 
         if (isPlayer) {
+            val upRecoilMul = GameCatalog.upgradeRecoilMultiplier(config.weaponSkinId, config.upgrades)
+            val progClimb = (1f + min(10, consecutiveShots - 1) * 0.055f)
+            val holdMul = if (holdBreathActiveNow) 0.72f else 1f
             val kickStrength = when (e.weaponId) {
                 in 26..33, 14 -> 0.085f
                 in 20..25 -> 0.095f
                 in 6..11 -> 0.022f
                 else -> 0.036f
-            } * stanceScale * compScale * (if (aiming) 0.68f else 1f)
-            recoilPitch = (recoilPitch + kickStrength).coerceAtMost(0.22f)
-            recoilYaw = (recoilYaw + r(-kickStrength * 0.30f, kickStrength * 0.30f)).coerceIn(-0.07f, 0.07f)
+            } * stanceScale * compScale * upRecoilMul * progClimb * holdMul * (if (aiming) 0.68f else 1f)
+            recoilPitch = (recoilPitch + kickStrength).coerceAtMost(0.24f)
+            val sprayPattern = sin(consecutiveShots * 1.15f) * kickStrength * 0.26f
+            recoilYaw = (recoilYaw + sprayPattern + r(-kickStrength * 0.22f, kickStrength * 0.22f)).coerceIn(-0.08f, 0.08f)
             crosshairBloom = (crosshairBloom + kickStrength * 8.5f * gripScale).coerceAtMost(1.30f)
-            cameraShake = max(cameraShake, kickStrength * 1.9f)
+            if (config.settings.cameraShakeEnabled) {
+                cameraShake = max(cameraShake, kickStrength * 1.85f)
+            }
         }
 
         if (isPlayer && e.magAmmo <= 0 && e.ammo > 0) {
@@ -3911,9 +4040,16 @@ class BattleSimulation {
         killStreakWindow = 8.5f
         killBannerTimer = 2.85f
         killBannerHeadshot = headshot
+        adrenalineTimer = 5.5f
         val isLongShot = distM >= 55f
         if (killStreak >= 2) {
             player.matchCoins += 15 * min(4, killStreak)
+            player.hp = min(100f, player.hp + 12f)
+            if (player.vestLevel > 0) {
+                val maxVest = when (player.vestLevel) { 3 -> 250f; 2 -> 170f; else -> 100f }
+                player.vestDurability = min(maxVest, player.vestDurability + 15f)
+                player.armor = player.helmetDurability + player.vestDurability
+            }
         }
         if (isLongShot) {
             player.matchCoins += 20
@@ -4306,7 +4442,9 @@ class BattleSimulation {
             carNitroPct = (nitroFuel / 100f).coerceIn(0f, 1f),
             nitroActive = nitroActiveNow,
             holdBreathPct = (holdBreathFuel / 100f).coerceIn(0f, 1f),
-            holdBreathActive = holdBreathActiveNow
+            holdBreathActive = holdBreathActiveNow,
+            adrenalineActive = adrenalineTimer > 0f,
+            sprintMomentum = sprintMomentum
         )
     }
 

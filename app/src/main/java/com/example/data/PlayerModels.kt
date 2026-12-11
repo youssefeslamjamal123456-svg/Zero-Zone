@@ -78,7 +78,25 @@ data class PlayerProfile(
             weatherMode = ((flags ushr 4) and 0x7L).toInt().coerceIn(0, 4),
             slideButtonEnabled = ((flags ushr 7) and 0x1L) == 1L,
             equippedEmote = ((flags ushr 8) and 0x3L).toInt().coerceIn(0, 3),
-            operatorSkill = ((flags ushr 10) and 0x1L).toInt().coerceIn(0, 1)
+            operatorSkill = ((flags ushr 10) and 0x1L).toInt().coerceIn(0, 1),
+            language = ((flags ushr 11) and 0x3L).toInt().coerceIn(0, 2),
+            masterVolume = ((flags ushr 13) and 0x3L).toInt().coerceIn(0, 3),
+            sfxProfile = ((flags ushr 15) and 0x3L).toInt().coerceIn(0, 2),
+            killSoundEnabled = ((flags ushr 17) and 0x1L) == 1L,
+            shadowsEnabled = ((flags ushr 18) and 0x1L) == 1L,
+            particlesLevel = ((flags ushr 19) and 0x3L).toInt().coerceIn(0, 2),
+            cameraShakeEnabled = ((flags ushr 21) and 0x1L) == 1L,
+            bloomEffects = ((flags ushr 22) and 0x1L) == 1L,
+            leftHandFireButton = ((flags ushr 23) and 0x1L) == 1L,
+            holdToAim = ((flags ushr 24) and 0x1L) == 1L,
+            invertLookY = ((flags ushr 25) and 0x1L) == 1L,
+            autoSprint = ((flags ushr 26) and 0x1L) == 1L,
+            crosshairColor = ((flags ushr 27) and 0x3L).toInt().coerceIn(0, 3),
+            hideOnlineStatus = ((flags ushr 29) and 0x1L) == 1L,
+            allowFriendRequests = ((flags ushr 30) and 0x1L) == 1L,
+            allowRoomInvites = ((flags ushr 31) and 0x1L) == 1L,
+            hideMatchStats = ((flags ushr 32) and 0x1L) == 1L,
+            streamerMode = ((flags ushr 33) and 0x1L) == 1L
         )
     }
 
@@ -94,12 +112,17 @@ data class PlayerProfile(
     // _pp_a: bits 0..19 = Bonus Pass pts, bits 20..39 = Prize Path pts, bits 40..59 = Storm Pass pts
     // _pp_b: bits 0..19 = Hunter Pass pts, bit 20 = Bonus Pass Elite unlocked
     // _pp_c: bits 0..11 = Bonus claimed tier, 12..23 = Prize Path claimed, 24..35 = Storm claimed, 36..47 = Hunter claimed
+    // _pp_d: bits 0..19 = Legend Pass pts, bits 20..39 = Cyber Pass pts, bits 40..59 = Titan Pass pts
+    // _pp_e: bits 0..11 = Legend claimed tier, 12..23 = Cyber claimed tier, 24..35 = Titan claimed tier
     fun passPoints(passCode: String): Long = when (passCode) {
         "rp" -> rpPoints()
         "bp" -> unpack20((suitPity["_pp_a"] as? Number)?.toLong() ?: 0L, 0)
         "pp" -> unpack20((suitPity["_pp_a"] as? Number)?.toLong() ?: 0L, 20)
         "sp" -> unpack20((suitPity["_pp_a"] as? Number)?.toLong() ?: 0L, 40)
         "hp" -> unpack20((suitPity["_pp_b"] as? Number)?.toLong() ?: 0L, 0)
+        "lp" -> unpack20((suitPity["_pp_d"] as? Number)?.toLong() ?: 0L, 0)
+        "cp" -> unpack20((suitPity["_pp_d"] as? Number)?.toLong() ?: 0L, 20)
+        "tp" -> unpack20((suitPity["_pp_d"] as? Number)?.toLong() ?: 0L, 40)
         else -> 0L
     }
 
@@ -111,12 +134,16 @@ data class PlayerProfile(
 
     fun passTierClaimed(passCode: String): Int {
         if (passCode == "rp") return rpTierClaimed()
-        val packed = (suitPity["_pp_c"] as? Number)?.toLong() ?: 0L
+        val packedC = (suitPity["_pp_c"] as? Number)?.toLong() ?: 0L
+        val packedE = (suitPity["_pp_e"] as? Number)?.toLong() ?: 0L
         return when (passCode) {
-            "bp" -> ((packed ushr 0) and 0xFFFL).toInt()
-            "pp" -> ((packed ushr 12) and 0xFFFL).toInt()
-            "sp" -> ((packed ushr 24) and 0xFFFL).toInt()
-            "hp" -> ((packed ushr 36) and 0xFFFL).toInt()
+            "bp" -> ((packedC ushr 0) and 0xFFFL).toInt()
+            "pp" -> ((packedC ushr 12) and 0xFFFL).toInt()
+            "sp" -> ((packedC ushr 24) and 0xFFFL).toInt()
+            "hp" -> ((packedC ushr 36) and 0xFFFL).toInt()
+            "lp" -> ((packedE ushr 0) and 0xFFFL).toInt()
+            "cp" -> ((packedE ushr 12) and 0xFFFL).toInt()
+            "tp" -> ((packedE ushr 24) and 0xFFFL).toInt()
             else -> 0
         }
     }
@@ -188,12 +215,26 @@ data class PlayerProfile(
             return a or b
         }
 
+        fun packPassPointsD(lpPts: Long, cpPts: Long, tpPts: Long): Long {
+            val a = lpPts.coerceIn(0L, 0xFFFFFL)
+            val b = cpPts.coerceIn(0L, 0xFFFFFL) shl 20
+            val c = tpPts.coerceIn(0L, 0xFFFFFL) shl 40
+            return a or b or c
+        }
+
         fun packPassClaimed(bpTier: Int, ppTier: Int, spTier: Int, hpTier: Int): Long {
             val a = bpTier.coerceIn(0, 4095).toLong()
             val b = ppTier.coerceIn(0, 4095).toLong() shl 12
             val c = spTier.coerceIn(0, 4095).toLong() shl 24
             val d = hpTier.coerceIn(0, 4095).toLong() shl 36
             return a or b or c or d
+        }
+
+        fun packPassClaimedE(lpTier: Int, cpTier: Int, tpTier: Int): Long {
+            val a = lpTier.coerceIn(0, 4095).toLong()
+            val b = cpTier.coerceIn(0, 4095).toLong() shl 12
+            val c = tpTier.coerceIn(0, 4095).toLong() shl 24
+            return a or b or c
         }
 
         fun updatePackedMissionPair(
@@ -309,8 +350,33 @@ data class GameSettings(
     val weatherMode: Int = 0,
     val slideButtonEnabled: Boolean = true,
     val equippedEmote: Int = 0,
-    val operatorSkill: Int = 0
+    val operatorSkill: Int = 0,
+    val language: Int = 0,
+    val masterVolume: Int = 2,
+    val sfxProfile: Int = 0,
+    val killSoundEnabled: Boolean = true,
+    val shadowsEnabled: Boolean = true,
+    val particlesLevel: Int = 2,
+    val cameraShakeEnabled: Boolean = true,
+    val bloomEffects: Boolean = true,
+    val leftHandFireButton: Boolean = true,
+    val holdToAim: Boolean = false,
+    val invertLookY: Boolean = false,
+    val autoSprint: Boolean = true,
+    val crosshairColor: Int = 0,
+    val hideOnlineStatus: Boolean = false,
+    val allowFriendRequests: Boolean = true,
+    val allowRoomInvites: Boolean = true,
+    val hideMatchStats: Boolean = false,
+    val streamerMode: Boolean = false
 ) {
+    fun volumeScalar(): Float = when (masterVolume) {
+        0 -> 0.35f
+        1 -> 0.70f
+        3 -> 1.20f
+        else -> 1.0f
+    }
+
     fun encodeMiscFlags(): Long {
         var f = 0L
         f = f or (gyroMode.coerceIn(0, 2).toLong())
@@ -320,6 +386,24 @@ data class GameSettings(
         if (slideButtonEnabled) f = f or (1L shl 7)
         f = f or (equippedEmote.coerceIn(0, 3).toLong() shl 8)
         f = f or (operatorSkill.coerceIn(0, 1).toLong() shl 10)
+        f = f or (language.coerceIn(0, 2).toLong() shl 11)
+        f = f or (masterVolume.coerceIn(0, 3).toLong() shl 13)
+        f = f or (sfxProfile.coerceIn(0, 2).toLong() shl 15)
+        if (killSoundEnabled) f = f or (1L shl 17)
+        if (shadowsEnabled) f = f or (1L shl 18)
+        f = f or (particlesLevel.coerceIn(0, 2).toLong() shl 19)
+        if (cameraShakeEnabled) f = f or (1L shl 21)
+        if (bloomEffects) f = f or (1L shl 22)
+        if (leftHandFireButton) f = f or (1L shl 23)
+        if (holdToAim) f = f or (1L shl 24)
+        if (invertLookY) f = f or (1L shl 25)
+        if (autoSprint) f = f or (1L shl 26)
+        f = f or (crosshairColor.coerceIn(0, 3).toLong() shl 27)
+        if (hideOnlineStatus) f = f or (1L shl 29)
+        if (allowFriendRequests) f = f or (1L shl 30)
+        if (allowRoomInvites) f = f or (1L shl 31)
+        if (hideMatchStats) f = f or (1L shl 32)
+        if (streamerMode) f = f or (1L shl 33)
         return f
     }
 
@@ -339,8 +423,18 @@ data class GameSettings(
     )
 
     companion object {
-        // Default: gyro=0, autoLoot=true(bit2=4), peekEnabled=true(bit3=8), weather=0, slide=true(bit7=128) => 140L
-        const val DEFAULT_MISC_FLAGS = 4L or 8L or 128L
+        const val DEFAULT_MISC_FLAGS: Long =
+            4L or 8L or 128L or
+                (2L shl 13) or
+                (1L shl 17) or
+                (1L shl 18) or
+                (2L shl 19) or
+                (1L shl 21) or
+                (1L shl 22) or
+                (1L shl 23) or
+                (1L shl 26) or
+                (1L shl 30) or
+                (1L shl 31)
     }
 }
 

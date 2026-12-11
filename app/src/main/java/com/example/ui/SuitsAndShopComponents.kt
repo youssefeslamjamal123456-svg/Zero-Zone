@@ -171,7 +171,8 @@ fun SuitsAndCratesTab(
     onPreviewSkin: (String) -> Unit,
     onOpenSuit: (String, Int) -> Unit,
     onBuySuitTokenItem: (SkinItem) -> Unit,
-    onOpenCrate: (String, Int) -> Unit
+    onOpenCrate: (String, Int) -> Unit,
+    language: Int = 0
 ) {
     if (selectedPackId != null) {
         BackHandler { onOpenPack(null) }
@@ -200,6 +201,7 @@ fun SuitsAndCratesTab(
         return
     }
 
+    var packSubTab by remember { mutableIntStateOf(0) }
     val shimmerAnim = rememberInfiniteTransition(label = "shimmer")
     val shimmerOffset by shimmerAnim.animateFloat(
         initialValue = -200f,
@@ -208,111 +210,159 @@ fun SuitsAndCratesTab(
         label = "shimmerX"
     )
 
+    val suitsLabel = when (language) {
+        1 -> "🦸 Mythic Suits (${GameCatalog.SUIT_SETS.size})"
+        2 -> "🦸 Costumes (${GameCatalog.SUIT_SETS.size})"
+        else -> "🦸 البدلات الأسطورية (${GameCatalog.SUIT_SETS.size})"
+    }
+    val cratesLabel = when (language) {
+        1 -> "📦 Premium Crates (${GameCatalog.CRATES.size})"
+        2 -> "📦 Caisses (${GameCatalog.CRATES.size})"
+        else -> "📦 الصناديق المميزة (${GameCatalog.CRATES.size})"
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            GameCatalog.SUIT_SETS.forEach { suit ->
-                val cItem = GameCatalog.findSkin("${suit.id}c")
-                val wItem = GameCatalog.findSkin("${suit.id}w")
-                val colA = Color(GameCatalog.parseColorInt(suit.colorA))
-                val colB = Color(GameCatalog.parseColorInt(suit.colorB))
-                val glow = Color(GameCatalog.parseColorInt(suit.glowColor))
-
-                Box(
+            listOf(
+                0 to suitsLabel,
+                1 to cratesLabel
+            ).forEach { (idx, label) ->
+                val isSelected = packSubTab == idx
+                Surface(
+                    color = if (isSelected) AmberGold else Color(0x33161E1C),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
-                        .width(168.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(colA, colB)))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.22f), Color.Transparent),
-                                start = Offset(shimmerOffset, 0f),
-                                end = Offset(shimmerOffset + 120f, 180f)
-                            )
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) Color.White else AmberGold.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp)
                         )
-                        .border(2.dp, glow, RoundedCornerShape(16.dp))
-                        .clickable { onOpenPack(suit.id) }
-                        .padding(12.dp)
-                        .testTag("suit_pack_${suit.id}")
+                        .clickable { packSubTab = idx }
+                        .testTag(if (idx == 0) "suits_subtab_suits" else "suits_subtab_crates")
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                     ) {
                         Text(
-                            text = suit.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (cItem != null) SkinSwatch(cItem, size = 40.dp)
-                            if (wItem != null) SkinSwatch(wItem, size = 40.dp)
-                        }
-                        Text(
-                            text = "⭐ ${suit.weaponName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "ضمان ${profile.suitPityCount(suit.id)}/150",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = glow
+                            text = label,
+                            color = if (isSelected) Color.Black else Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             }
         }
 
-        Text(
-            text = "📦 الصناديق",
-            style = MaterialTheme.typography.titleMedium,
-            color = AmberGold
-        )
+        if (packSubTab == 0) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                GameCatalog.SUIT_SETS.forEach { suit ->
+                    val cItem = GameCatalog.findSkin("${suit.id}c")
+                    val wItem = GameCatalog.findSkin("${suit.id}w")
+                    val colA = Color(GameCatalog.parseColorInt(suit.colorA))
+                    val colB = Color(GameCatalog.parseColorInt(suit.colorB))
+                    val glow = Color(GameCatalog.parseColorInt(suit.glowColor))
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            GameCatalog.CRATES.forEach { crate ->
-                val colA = Color(GameCatalog.parseColorInt(crate.colorA))
-                val colB = Color(GameCatalog.parseColorInt(crate.colorB))
-                val glow = Color(GameCatalog.parseColorInt(crate.glowColor))
-                val emoji = crate.name.substringBefore(" ")
-                val title = crate.name.substringAfter(" ")
-
-                Box(
-                    modifier = Modifier
-                        .width(168.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(colA, colB)))
-                        .border(2.dp, glow, RoundedCornerShape(16.dp))
-                        .clickable { onOpenPack(crate.id) }
-                        .padding(12.dp)
-                        .testTag("crate_pack_${crate.id}")
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .width(168.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.linearGradient(listOf(colA, colB)))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.22f), Color.Transparent),
+                                    start = Offset(shimmerOffset, 0f),
+                                    end = Offset(shimmerOffset + 120f, 180f)
+                                )
+                            )
+                            .border(2.dp, glow, RoundedCornerShape(16.dp))
+                            .clickable { onOpenPack(suit.id) }
+                            .padding(12.dp)
+                            .testTag("suit_pack_${suit.id}")
                     ) {
-                        Text(text = emoji, fontSize = 30.sp)
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "🪙 ${crate.cost}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = AmberGold
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = suit.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (cItem != null) SkinSwatch(cItem, size = 40.dp)
+                                if (wItem != null) SkinSwatch(wItem, size = 40.dp)
+                            }
+                            Text(
+                                text = "⭐ ${suit.weaponName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "ضمان ${profile.suitPityCount(suit.id)}/150",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glow
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                GameCatalog.CRATES.forEach { crate ->
+                    val colA = Color(GameCatalog.parseColorInt(crate.colorA))
+                    val colB = Color(GameCatalog.parseColorInt(crate.colorB))
+                    val glow = Color(GameCatalog.parseColorInt(crate.glowColor))
+                    val emoji = crate.name.substringBefore(" ")
+                    val title = crate.name.substringAfter(" ")
+
+                    Box(
+                        modifier = Modifier
+                            .width(168.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.linearGradient(listOf(colA, colB)))
+                            .border(2.dp, glow, RoundedCornerShape(16.dp))
+                            .clickable { onOpenPack(crate.id) }
+                            .padding(12.dp)
+                            .testTag("crate_pack_${crate.id}")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(text = emoji, fontSize = 30.sp)
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "🪙 ${crate.cost}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AmberGold
+                            )
+                        }
                     }
                 }
             }

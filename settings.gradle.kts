@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Strike Zone"
+rootProject.name = "Strike Zone Mobile"
 
 include(":app")

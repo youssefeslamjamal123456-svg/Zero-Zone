@@ -119,6 +119,10 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
         var updated = current
         fields.forEach { (key, value) ->
             updated = when (key) {
+                "displayName" -> {
+                    val clean = (value as? String)?.trim()?.take(24)
+                    if (!clean.isNullOrBlank()) updated.copy(displayName = clean) else updated
+                }
                 "selectedMap" -> updated.copy(selectedMap = (value as? Number)?.toLong() ?: updated.selectedMap)
                 "selectedDifficulty" -> updated.copy(selectedDifficulty = (value as? Number)?.toLong() ?: updated.selectedDifficulty)
                 "selectedStartWeapon" -> updated.copy(selectedStartWeapon = (value as? Number)?.toLong() ?: updated.selectedStartWeapon)
@@ -235,7 +239,7 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
             PlayerProfile(
                 id = userId,
                 userId = userId,
-                displayName = displayName.ifBlank { obj.optString("displayName", "القائد") },
+                displayName = obj.optString("displayName", "").ifBlank { displayName.ifBlank { "القائد" } },
                 coins = obj.optLong("coins", 500L),
                 zzc = obj.optLong("zzc", 0L),
                 xp = obj.optLong("xp", 0L),

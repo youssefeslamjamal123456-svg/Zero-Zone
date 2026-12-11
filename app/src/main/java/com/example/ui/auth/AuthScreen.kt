@@ -274,7 +274,7 @@ fun AuthScreen(
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_strike_zone_cover_1796821873204),
-            contentDescription = "صورة غلاف لعبة Strike Zone",
+            contentDescription = "صورة غلاف لعبة Strike Zone Mobile",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
@@ -333,7 +333,7 @@ fun AuthScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "STRIKE ZONE • منطقة الاشتباك",
+                            text = "STRIKE ZONE MOBILE • منطقة الاشتباك",
                             style = MaterialTheme.typography.titleLarge,
                             color = AmberGold,
                             fontWeight = FontWeight.ExtraBold
