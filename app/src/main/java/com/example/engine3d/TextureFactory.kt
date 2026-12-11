@@ -118,11 +118,30 @@ object TextureFactory {
     }
 
     /**
-     * Seamless brushed brass cartridge texture extracted cleanly from the .308 cartridge albedo sheet.
+     * Seamless brushed brass cartridge texture extracted cleanly from the .308 cartridge albedo sheet,
+     * subtly modulated by the uploaded .308 Ambient Occlusion map for realistic metallic depth.
      */
     fun createBrassTexture(context: Context): Int {
         val src = decodeMutablePot(context, R.drawable.tex_brass_308_albedo, 512)
+        val aoSrc = decodeMutablePot(context, R.drawable.tex_brass_308_ao, 512)
         val patch = Bitmap.createBitmap(src, 268, 252, 116, 152)
+        val aoPatch = Bitmap.createBitmap(aoSrc, 268, 252, 116, 152)
+        val px = IntArray(116 * 152)
+        val aoPx = IntArray(116 * 152)
+        patch.getPixels(px, 0, 116, 0, 0, 116, 152)
+        aoPatch.getPixels(aoPx, 0, 116, 0, 0, 116, 152)
+        for (i in px.indices) {
+            val c = px[i]
+            val ao = 0.72f + 0.28f * ((aoPx[i] and 0xFF) / 255f)
+            val r = (Color.red(c) * ao).toInt().coerceIn(0, 255)
+            val g = (Color.green(c) * ao).toInt().coerceIn(0, 255)
+            val b = (Color.blue(c) * ao).toInt().coerceIn(0, 255)
+            px[i] = Color.rgb(r, g, b)
+        }
+        patch.setPixels(px, 0, 116, 0, 0, 116, 152)
+        aoSrc.recycle()
+        aoPatch.recycle()
+
         val mirrored = Bitmap.createBitmap(232, 304, Bitmap.Config.ARGB_8888)
         val mc = Canvas(mirrored)
         mc.drawBitmap(patch, 0f, 0f, null)
@@ -147,25 +166,36 @@ object TextureFactory {
     }
 
     /**
-     * Seamless dark tactical cargo & boot nylon weave texture sampled from character outfit atlas.
+     * Seamless fabric swatch extracted cleanly from any uploaded 512x512 character outfit atlas.
      */
-    fun createCargoFabricTexture(context: Context): Int {
-        val src = decodeMutablePot(context, R.drawable.tex_tactical_cargo_atlas, 512)
-        val patch = Bitmap.createBitmap(src, 132, 146, 44, 58)
-        val mirrored = Bitmap.createBitmap(88, 116, Bitmap.Config.ARGB_8888)
+    fun createOutfitFabricTexture(
+        context: Context,
+        resId: Int,
+        cropX: Int,
+        cropY: Int,
+        cropW: Int,
+        cropH: Int
+    ): Int {
+        val src = decodeMutablePot(context, resId, 512)
+        val sx = cropX.coerceIn(0, 500)
+        val sy = cropY.coerceIn(0, 500)
+        val sw = cropW.coerceIn(8, 512 - sx)
+        val sh = cropH.coerceIn(8, 512 - sy)
+        val patch = Bitmap.createBitmap(src, sx, sy, sw, sh)
+        val mirrored = Bitmap.createBitmap(sw * 2, sh * 2, Bitmap.Config.ARGB_8888)
         val mc = Canvas(mirrored)
         mc.drawBitmap(patch, 0f, 0f, null)
         mc.save()
-        mc.scale(-1f, 1f, 66f, 29f)
-        mc.drawBitmap(patch, 44f, 0f, null)
+        mc.scale(-1f, 1f, sw * 1.5f, sh * 0.5f)
+        mc.drawBitmap(patch, sw.toFloat(), 0f, null)
         mc.restore()
         mc.save()
-        mc.scale(1f, -1f, 22f, 87f)
-        mc.drawBitmap(patch, 0f, 58f, null)
+        mc.scale(1f, -1f, sw * 0.5f, sh * 1.5f)
+        mc.drawBitmap(patch, 0f, sh.toFloat(), null)
         mc.restore()
         mc.save()
-        mc.scale(-1f, -1f, 66f, 87f)
-        mc.drawBitmap(patch, 44f, 58f, null)
+        mc.scale(-1f, -1f, sw * 1.5f, sh * 1.5f)
+        mc.drawBitmap(patch, sw.toFloat(), sh.toFloat(), null)
         mc.restore()
 
         val out = Bitmap.createScaledBitmap(mirrored, 512, 512, true)
@@ -174,6 +204,12 @@ object TextureFactory {
         mirrored.recycle()
         return uploadBitmap(out, repeat = true)
     }
+
+    /**
+     * Seamless dark tactical cargo & boot nylon weave texture sampled from character outfit atlas.
+     */
+    fun createCargoFabricTexture(context: Context): Int =
+        createOutfitFabricTexture(context, R.drawable.tex_tactical_cargo_atlas, 132, 146, 44, 58)
 
     /**
      * Seamless 1024x1024 real human skin texture sampled directly from the photographic portrait
@@ -362,10 +398,27 @@ object TextureFactory {
     }
 
     /**
-     * Real photographed craggy mountain granite cliff rock texture.
+     * Stylized cliff and boulder rock texture using the user-provided Rocks_Stylized_Color albedo sheet
+     * adapted per biome (Forest moss-tinted rock, Desert sandstone, Alpine frosted stone).
      */
-    fun createRockTexture(context: Context): Int {
-        val bmp = decodeMutablePot(context, R.drawable.tex_granite_rock_1796825977214, 1024)
+    fun createRockTexture(context: Context, mapIndex: Int = 0): Int {
+        val bmp = decodeMutablePot(context, R.drawable.tex_stylized_rocks_albedo, 1024)
+        val canvas = Canvas(bmp)
+        val paint = Paint()
+        when (mapIndex.coerceIn(0, 2)) {
+            1 -> {
+                paint.color = Color.argb(92, 186, 132, 74)
+                canvas.drawRect(0f, 0f, 1024f, 1024f, paint)
+            }
+            2 -> {
+                paint.color = Color.argb(115, 206, 226, 240)
+                canvas.drawRect(0f, 0f, 1024f, 1024f, paint)
+            }
+            else -> {
+                paint.color = Color.argb(38, 92, 108, 86)
+                canvas.drawRect(0f, 0f, 1024f, 1024f, paint)
+            }
+        }
         return uploadBitmap(bmp, repeat = true)
     }
 

@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -102,9 +103,11 @@ import com.example.ui.theme.HealthGreen
 import com.example.ui.theme.TacticalCrimson
 import com.example.ui.theme.TacticalSurfaceVariant
 import kotlinx.coroutines.delay
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun GameHudOverlay(
@@ -129,6 +132,8 @@ fun GameHudOverlay(
     var joyThumb by remember { mutableStateOf<Offset?>(null) }
     var showVendingShop by remember { mutableStateOf(false) }
     var vendingFeedback by remember { mutableStateOf<String?>(null) }
+    var showTacticalMap by remember { mutableStateOf(false) }
+    var mapFeedback by remember { mutableStateOf<String?>(null) }
     var showEmotePicker by remember { mutableStateOf(false) }
     var showTrainingWeapons by remember { mutableStateOf(false) }
 
@@ -614,7 +619,17 @@ fun GameHudOverlay(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
-                    hud.minimap?.let { MinimapCanvas(snapshot = it) }
+                    hud.minimap?.let {
+                        MinimapCanvas(
+                            snapshot = it,
+                            onClick = {
+                                if (!isEditingHud) {
+                                    mapFeedback = null
+                                    showTacticalMap = true
+                                }
+                            }
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (hud.activeWeatherLabel.isNotBlank()) {
                             Surface(
@@ -1845,6 +1860,9 @@ fun GameHudOverlay(
                     VendingShopRow("💣 قنبلة يدوية + قنبلة دخان", "30 💰", hud.matchCoins >= 30) {
                         vendingFeedback = sim.buyFromVendingMachine("grenade")
                     }
+                    VendingShopRow("🚀 ضربة جوية مستهدفة (موقعك/العلامة)", "120 💰", hud.matchCoins >= 120) {
+                        vendingFeedback = sim.buyFromVendingMachine("airstrike")
+                    }
                 }
             },
             confirmButton = {
@@ -1857,6 +1875,190 @@ fun GameHudOverlay(
                 }
             }
         )
+    }
+
+    // Interactive Tactical Island Map (Tap to Pin + Airstrike)
+    if (showTacticalMap && !isPaused && !hud.matchEnded) {
+        val snap = hud.minimap
+        if (snap != null) {
+            val groundColor = remember(snap.mapIndex) {
+                val mapCfg = GameCatalog.MAPS[snap.mapIndex.coerceIn(0, 2)]
+                Color(GameCatalog.parseColorInt(mapCfg.groundHex))
+            }
+            val labelPaint = remember {
+                android.graphics.Paint().apply {
+                    color = android.graphics.Color.argb(235, 255, 255, 255)
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    textSize = 24f
+                    isFakeBoldText = true
+                    isAntiAlias = true
+                }
+            }
+            val pinPath = remember { Path() }
+            val conePath = remember { Path() }
+            AlertDialog(
+                onDismissRequest = { showTacticalMap = false },
+                containerColor = TacticalSurfaceVariant,
+                title = {
+                    Text(
+                        text = "🗺️ الخريطة التكتيكية — اضغط لوضع علامة",
+                        color = AmberGold,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp
+                    )
+                },
+                text = {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Canvas(
+                            modifier = Modifier
+                                .size(240.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(2.dp, AmberGold, RoundedCornerShape(10.dp))
+                                .pointerInput(Unit) {
+                                    detectTapGestures { pos ->
+                                        val mx = (pos.x / size.width.toFloat()) * GameCatalog.MAP_SIZE
+                                        val mz = (pos.y / size.height.toFloat()) * GameCatalog.MAP_SIZE
+                                        sim.setMapPin(mx, mz)
+                                        mapFeedback = "📍 تم تحديد العلامة على الخريطة"
+                                    }
+                                }
+                                .testTag("tactical_map_canvas")
+                        ) {
+                            val w = size.width
+                            val k = w / GameCatalog.MAP_SIZE
+                            drawRect(color = groundColor)
+                            drawRect(color = Color(0x33000000))
+                            for (g in 1..3) {
+                                val linePos = w * (g / 4f)
+                                drawLine(Color.White.copy(alpha = 0.16f), Offset(linePos, 0f), Offset(linePos, w), 1.2f)
+                                drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, linePos), Offset(w, linePos), 1.2f)
+                            }
+                            for (p in GameCatalog.MAP_PLACES) {
+                                val px = p.x * k
+                                val pz = p.z * k
+                                drawRect(Color.White.copy(alpha = 0.9f), Offset(px - 3f, pz - 3f), Size(6f, 6f))
+                                drawContext.canvas.nativeCanvas.drawText(p.name, px, pz - 7f, labelPaint)
+                            }
+                            for (c in snap.cars) {
+                                val vCol = when (c.vehicleType) {
+                                    1 -> Color(0xFFFF8A2B)
+                                    2 -> Color(0xFFA6FF4D)
+                                    3 -> Color(0xFF47C5FB)
+                                    else -> Color(0xFFFFD84D)
+                                }
+                                drawRect(vCol, Offset(c.x * k - 3.2f, c.z * k - 3.2f), Size(6.4f, 6.4f))
+                            }
+                            for (vm in snap.vendingMachines) {
+                                val vx = vm.x * k; val vz = vm.z * k
+                                drawRect(Color(0xFF00E5FF), Offset(vx - 4.5f, vz - 4.5f), Size(9f, 9f))
+                            }
+                            for (dc in snap.deathCrates) {
+                                drawRect(Color(0xFF44EE77), Offset(dc.x * k - 3f, dc.z * k - 3f), Size(6f, 6f))
+                            }
+                            if (snap.supplyDropX != null && snap.supplyDropZ != null) {
+                                val dx = snap.supplyDropX * k; val dz = snap.supplyDropZ * k
+                                drawRect(Color(0xFFFF2222), Offset(dx - 6f, dz - 6f), Size(12f, 12f))
+                                drawRect(Color(0xFF1F7AFF), Offset(dx - 6f, dz - 6f), Size(12f, 4.5f))
+                            }
+                            if (snap.redZoneX != null && snap.redZoneZ != null && snap.redZoneR > 1f) {
+                                val rx = snap.redZoneX * k; val rz = snap.redZoneZ * k; val rr = snap.redZoneR * k
+                                drawCircle(Color(0x40FF2626), rr, Offset(rx, rz))
+                                drawCircle(Color(0xEEFF4040), rr, Offset(rx, rz), style = Stroke(2.4f))
+                            }
+                            drawCircle(Color(0xFF1898FF), snap.zoneR * k, Offset(snap.zoneX * k, snap.zoneZ * k), style = Stroke(2.8f))
+                            drawCircle(Color.White.copy(alpha = 0.9f), snap.targetZoneR * k, Offset(snap.targetZoneX * k, snap.targetZoneZ * k), style = Stroke(1.8f))
+                            for (ally in snap.allies) {
+                                drawCircle(Color(0xFF00E5FF), 4.5f, Offset(ally.x * k, ally.z * k))
+                            }
+                            if (snap.pinX != null && snap.pinZ != null) {
+                                val mx = snap.pinX * k; val mz = snap.pinZ * k
+                                val r = 9f
+                                pinPath.rewind()
+                                pinPath.moveTo(mx, mz - r)
+                                pinPath.lineTo(mx + r, mz)
+                                pinPath.lineTo(mx, mz + r)
+                                pinPath.lineTo(mx - r, mz)
+                                pinPath.close()
+                                drawPath(pinPath, Color(0xFFFFD15C))
+                                drawCircle(Color.White, r + 3f, Offset(mx, mz), style = Stroke(1.6f))
+                            }
+                            val px = snap.playerX * k; val pz = snap.playerZ * k
+                            val fx = sin(snap.playerYaw); val fz = cos(snap.playerYaw)
+                            val rx = cos(snap.playerYaw); val rz = -sin(snap.playerYaw)
+                            conePath.rewind()
+                            conePath.moveTo(px, pz)
+                            conePath.lineTo(px + fx * 22f + rx * 8f, pz + fz * 22f + rz * 8f)
+                            conePath.lineTo(px + fx * 22f - rx * 8f, pz + fz * 22f - rz * 8f)
+                            conePath.close()
+                            drawPath(conePath, Color(0x66FFFFFF))
+                            drawCircle(Color.Black, 6.5f, Offset(px, pz))
+                            drawCircle(Color(0xFFFFC107), 4.8f, Offset(px, pz))
+                        }
+
+                        mapFeedback?.let { msg ->
+                            Text(
+                                text = msg,
+                                color = if (msg.startsWith("🚀") || msg.startsWith("📍")) Color(0xFF8CFF99) else Color(0xFFFFB048),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    sim.clearMapPin()
+                                    mapFeedback = "تم مسح العلامة"
+                                },
+                                enabled = snap.pinX != null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("clear_map_pin_button")
+                            ) {
+                                Text("📍 مسح", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = {
+                                    val tx = snap.pinX ?: snap.playerX
+                                    val tz = snap.pinZ ?: snap.playerZ
+                                    mapFeedback = sim.callAirstrikeAt(tx, tz)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (hud.matchCoins >= 120) Color(0xFFFF4D2E) else Color(0xFF454B4A),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1.45f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("map_airstrike_button")
+                            ) {
+                                Text("🚀 قصف جوي 120💰", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showTacticalMap = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("close_tactical_map_button")
+                    ) {
+                        Text("إغلاق", fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            )
+        }
     }
 
     // Training Mode Weapon Switcher Dialog

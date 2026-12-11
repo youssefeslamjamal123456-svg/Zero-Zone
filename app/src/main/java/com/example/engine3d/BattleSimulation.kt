@@ -120,6 +120,12 @@ data class FlareSkyFx(
     var timer: Float = 5.5f
 )
 
+data class AirstrikeShell(
+    val x: Float,
+    val z: Float,
+    var delay: Float
+)
+
 data class RedZoneState(
     var active: Boolean = false,
     var x: Float = 150f,
@@ -701,6 +707,8 @@ class BattleSimulation {
     private var killBannerHeadshot = false
     private var lastHitDamage = 0
     private var carDustTimer = 0f
+    private var carDriftTimer = 0f
+    private var pendingStrikes = ArrayList<AirstrikeShell>()
     private var damageFlash = 0f
     private var hitmarkerTimer = 0f
     private var hitmarkerHeadshot = false
@@ -910,6 +918,8 @@ class BattleSimulation {
             barrels = ArrayList(28)
             firePools = ArrayList(8)
             flareSkies = ArrayList(4)
+            pendingStrikes = ArrayList(8)
+            carDriftTimer = 0f
             activePin = null
             loot = ArrayList(380)
             vendingMachines = ArrayList(8)
@@ -1127,7 +1137,8 @@ class BattleSimulation {
                 isPayload -> 49 // RPG-7
                 isSniper -> 50 // Crossbow
                 isTraining -> 49
-                else -> if (initPrimary == 0) 6 else 18
+                isArena || isZombie -> if (initPrimary == 0) 6 else 18
+                else -> -1
             }
 
             val charSkin = GameCatalog.findSkin(cfg.charSkinId)
@@ -1286,18 +1297,53 @@ class BattleSimulation {
                 }
             }
 
+            val commonGroundWeapons = intArrayOf(0, 36, 37, 38, 1, 3, 7, 11, 13, 17, 24, 32, 33, 39, 44, 45)
+            val midGroundWeapons = intArrayOf(2, 5, 6, 9, 12, 19, 21, 23, 25, 29, 31, 41, 47)
+            val rareGroundWeapons = intArrayOf(15, 18, 22, 26, 27, 34, 40, 42, 46, 48)
+            val ultraRareGroundWeapons = intArrayOf(4, 8, 10, 14, 16, 20, 28, 30, 35, 43, 49, 50, 51, 52)
+            fun pickTieredGroundWeapon(): Int {
+                val roll = rng.nextFloat()
+                val pool = when {
+                    roll < 0.62f -> commonGroundWeapons
+                    roll < 0.89f -> midGroundWeapons
+                    roll < 0.98f -> rareGroundWeapons
+                    else -> ultraRareGroundWeapons
+                }
+                return pool[rng.nextInt(pool.size)]
+            }
             fun randomWeaponForMode(): Int = when {
                 isSniper -> sniperPool[rng.nextInt(sniperPool.size)]
-                isPayload -> if (rng.nextFloat() < 0.35f) intArrayOf(49, 52, 51, 16)[rng.nextInt(4)] else 1 + rng.nextInt(48)
-                else -> if (rng.nextFloat() < 0.08f) intArrayOf(49, 50, 51, 52)[rng.nextInt(4)] else 1 + rng.nextInt(48)
+                isPayload -> if (rng.nextFloat() < 0.25f) intArrayOf(49, 52, 51, 16)[rng.nextInt(4)] else pickTieredGroundWeapon()
+                else -> pickTieredGroundWeapon()
             }
 
-            for (i in 0 until 130) {
-                addLootLocked(r(5f, mapSize - 5f), r(5f, mapSize - 5f), if (rng.nextFloat() < 0.28f) -1 else randomWeaponForMode())
+            // Ground weapons are intentionally scarce: mostly ammo/medkits with rare weapon spawns
+            val fieldSpawnCount = if (isTraining) 55 else 72
+            val fieldWeaponChance = when {
+                isTraining -> 0.45f
+                isSniper || isPayload -> 0.28f
+                else -> 0.14f
             }
+            for (i in 0 until fieldSpawnCount) {
+                val roll = rng.nextFloat()
+                val kind = when {
+                    roll < fieldWeaponChance -> randomWeaponForMode()
+                    roll < fieldWeaponChance + 0.36f -> -1
+                    else -> -2
+                }
+                addLootLocked(r(5f, mapSize - 5f), r(5f, mapSize - 5f), kind)
+            }
+            val placeLootRolls = if (isSniper || isPayload) 5 else 4
+            val placeWeaponChance = if (isSniper || isPayload) 0.34f else 0.25f
             for (place in GameCatalog.MAP_PLACES) {
-                for (i in 0 until 10) {
-                    addLootLocked(place.x + r(-25f, 25f), place.z + r(-25f, 25f), if (rng.nextFloat() < 0.28f) -1 else randomWeaponForMode())
+                for (i in 0 until placeLootRolls) {
+                    val roll = rng.nextFloat()
+                    val kind = when {
+                        roll < placeWeaponChance -> randomWeaponForMode()
+                        roll < placeWeaponChance + 0.38f -> -1
+                        else -> -2
+                    }
+                    addLootLocked(place.x + r(-25f, 25f), place.z + r(-25f, 25f), kind)
                 }
                 addLootLocked(place.x + r(-14f, 14f), place.z + r(-14f, 14f), -6, storedWeaponId = 1 + rng.nextInt(3))
                 addLootLocked(place.x + r(-14f, 14f), place.z + r(-14f, 14f), -7, storedWeaponId = 1 + rng.nextInt(3))
@@ -1316,7 +1362,7 @@ class BattleSimulation {
                 addLootLocked(r(12f, mapSize - 12f), r(12f, mapSize - 12f), -11, storedWeaponId = rng.nextInt(3))
                 addLootLocked(r(12f, mapSize - 12f), r(12f, mapSize - 12f), -13, storedWeaponId = rng.nextInt(2))
             }
-            for (i in 0 until 55) {
+            for (i in 0 until 36) {
                 addLootLocked(r(5f, mapSize - 5f), r(5f, mapSize - 5f), -2)
             }
             for (i in 0 until 42) {
@@ -1508,6 +1554,57 @@ class BattleSimulation {
         }
     }
 
+    fun setMapPin(x: Float, z: Float) {
+        synchronized(lock) {
+            if (!active || paused) return
+            val cx = x.coerceIn(8f, mapSize - 8f)
+            val cz = z.coerceIn(8f, mapSize - 8f)
+            activePin = PingMarker(cx, TerrainField.heightAt(cx, cz, config.mapIndex), cz, timer = 60f)
+            enqueueSoundLocked(SfxType.UAV_PING)
+        }
+    }
+
+    fun clearMapPin() {
+        synchronized(lock) {
+            activePin = null
+        }
+    }
+
+    fun callAirstrikeAt(targetX: Float, targetZ: Float): String = synchronized(lock) {
+        if (!active || paused || player.dead || player.inPlane) return "⚠️ غير متاح الآن"
+        if (player.matchCoins < 120) {
+            enqueueSoundLocked(SfxType.EMPTY_CLICK)
+            return "😅 عملات الميدان مش كفاية (مطلوب 120 💰)"
+        }
+        player.matchCoins -= 120
+        queueAirstrikeLocked(targetX, targetZ)
+        return "🚀 ضربة جوية مستهدفة في الطريق!"
+    }
+
+    private fun queueAirstrikeLocked(targetX: Float, targetZ: Float) {
+        val cx = targetX.coerceIn(10f, mapSize - 10f)
+        val cz = targetZ.coerceIn(10f, mapSize - 10f)
+        val gy = TerrainField.heightAt(cx, cz, config.mapIndex)
+        for (i in 0 until 5) {
+            val sx = (cx + r(-8.5f, 8.5f)).coerceIn(6f, mapSize - 6f)
+            val sz = (cz + r(-8.5f, 8.5f)).coerceIn(6f, mapSize - 6f)
+            pendingStrikes.add(AirstrikeShell(sx, sz, delay = 0.7f + i * 0.48f))
+        }
+        for (k in 0 until 10) {
+            spawnParticleLocked(
+                ParticleFx(
+                    x = cx + r(-0.6f, 0.6f), y = gy + 0.4f + k * 0.25f, z = cz + r(-0.6f, 0.6f),
+                    vx = r(-0.6f, 0.6f), vy = r(2.5f, 5.2f), vz = r(-0.6f, 0.6f),
+                    maxAge = 1.4f, size = 0.32f, kind = 3,
+                    colorHex = "#ff4d4d", emissiveHex = "#cc1111", gravity = -0.3f
+                )
+            )
+        }
+        killFeed.add(0, KillFeedEntry("🚀 ضربة جوية مستهدفة في الطريق!", isPlayer = true))
+        if (killFeed.size > 4) killFeed.removeAt(killFeed.lastIndex)
+        enqueueSoundLocked(SfxType.UAV_PING)
+    }
+
     fun triggerEmote(id: Int = config.settings.equippedEmote) {
         synchronized(lock) {
             if (!active || paused || player.dead || player.knocked || player.inPlane || player.freefalling || drivingCar != null) return
@@ -1656,7 +1753,8 @@ class BattleSimulation {
             if (!active || paused || player.dead || player.knocked || drivingCar != null || player.inPlane || player.freefalling) return
             val maxMag = weaponMagSize(player.weaponId, player.hasExtendedMag)
             if (player.reloadingTimer > 0f || player.magAmmo >= maxMag || player.ammo <= 0) return
-            player.reloadingTimer = if (player.hasExtendedMag) 0.95f else 1.35f
+            val reloadMul = GameCatalog.upgradeReloadMultiplier(config.weaponSkinId, config.upgrades)
+            player.reloadingTimer = (if (player.hasExtendedMag) 0.95f else 1.35f) * reloadMul
             player.healingTimer = 0f
             player.boosterTimer = 0f
             enqueueSoundLocked(SfxType.RELOAD)
@@ -1856,13 +1954,17 @@ class BattleSimulation {
                     }
                     val wepId = item.storedWeaponId
                     if (wepId > 0) {
-                        if (player.secondaryWeaponId < 0 && wepId != player.weaponId) {
-                            player.secondaryWeaponId = wepId
-                            player.secondaryMagAmmo = weaponMagSize(wepId, player.hasExtendedMag)
-                        } else if (player.weaponId == 0) {
+                        if (player.weaponId == 0) {
+                            if (player.secondaryWeaponId < 0) {
+                                player.secondaryWeaponId = 0
+                                player.secondaryMagAmmo = player.magAmmo
+                            }
                             player.weaponId = wepId
                             player.magAmmo = weaponMagSize(wepId, player.hasExtendedMag)
                             player.reloadingTimer = 0f
+                        } else if (player.secondaryWeaponId < 0 && wepId != player.weaponId) {
+                            player.secondaryWeaponId = wepId
+                            player.secondaryMagAmmo = weaponMagSize(wepId, player.hasExtendedMag)
                         }
                     }
                     enqueueSoundLocked(SfxType.PICKUP)
@@ -1870,8 +1972,16 @@ class BattleSimulation {
                 -3 -> {
                     val crateWeapon = intArrayOf(14, 10, 16, 49, 52)[rng.nextInt(5)]
                     if (player.secondaryWeaponId < 0 && crateWeapon != player.weaponId) {
-                        player.secondaryWeaponId = crateWeapon
-                        player.secondaryMagAmmo = weaponMagSize(crateWeapon, true)
+                        if (player.weaponId == 0) {
+                            player.secondaryWeaponId = 0
+                            player.secondaryMagAmmo = player.magAmmo
+                            player.weaponId = crateWeapon
+                            player.magAmmo = weaponMagSize(crateWeapon, true)
+                            player.reloadingTimer = 0f
+                        } else {
+                            player.secondaryWeaponId = crateWeapon
+                            player.secondaryMagAmmo = weaponMagSize(crateWeapon, true)
+                        }
                     } else {
                         player.weaponId = crateWeapon
                         player.magAmmo = weaponMagSize(crateWeapon, true)
@@ -1895,7 +2005,13 @@ class BattleSimulation {
                     enqueueSoundLocked(SfxType.PICKUP)
                 }
                 else -> {
-                    if (player.secondaryWeaponId < 0 && item.kind != player.weaponId) {
+                    if (player.weaponId == 0 && item.kind > 0 && player.secondaryWeaponId < 0) {
+                        player.secondaryWeaponId = 0
+                        player.secondaryMagAmmo = player.magAmmo
+                        player.weaponId = item.kind
+                        player.magAmmo = weaponMagSize(item.kind, player.hasExtendedMag)
+                        player.reloadingTimer = 0f
+                    } else if (player.secondaryWeaponId < 0 && item.kind != player.weaponId) {
                         player.secondaryWeaponId = item.kind
                         player.secondaryMagAmmo = weaponMagSize(item.kind, player.hasExtendedMag)
                     } else {
@@ -1924,6 +2040,7 @@ class BattleSimulation {
             "ar" -> 80
             "sniper" -> 120
             "grenade" -> 30
+            "airstrike" -> 120
             else -> return "⚠️ منتج غير معروف"
         }
         if (player.matchCoins < cost) {
@@ -1986,6 +2103,12 @@ class BattleSimulation {
                 player.grenadeCooldown = 0f
                 return "✅ اشتريت قنبلة يدوية + قنبلة دخان!"
             }
+            "airstrike" -> {
+                val tx = activePin?.x ?: player.x
+                val tz = activePin?.z ?: player.z
+                queueAirstrikeLocked(tx, tz)
+                return "🚀 الضربة الجوية في الطريق!"
+            }
             else -> return "✅ تم الشراء"
         }
     }
@@ -2007,6 +2130,7 @@ class BattleSimulation {
             if (killStreakWindow <= 0f) killStreak = 0
             killBannerTimer = max(0f, killBannerTimer - dt)
             carDustTimer = max(0f, carDustTimer - dt)
+            carDriftTimer = max(0f, carDriftTimer - dt)
             slideCooldown = max(0f, slideCooldown - dt)
             slidingTimer = max(0f, slidingTimer - dt)
             operatorSkillCooldown = max(0f, operatorSkillCooldown - dt)
@@ -2027,6 +2151,7 @@ class BattleSimulation {
             updateFirePoolsLocked(dt)
             updateFlareSkiesLocked(dt)
             updateRedZoneLocked(dt)
+            updatePendingStrikesLocked(dt)
             updateHelicopterLocked(dt)
             updateWeatherRainLocked(dt)
             updateSupplyDropLocked(dt)
@@ -2129,6 +2254,23 @@ class BattleSimulation {
                 triggerExplosionAtLocked(sx, sz, radius = 8.5f, maxDmg = 65f, byPlayer = false, weaponName = "💥 قصف جوي")
             }
             if (redZone.timer <= 0f) redZone.active = false
+        }
+    }
+
+    private fun updatePendingStrikesLocked(dt: Float) {
+        for (i in pendingStrikes.indices.reversed()) {
+            val sh = pendingStrikes[i]
+            sh.delay -= dt
+            if (sh.delay <= 0f) {
+                triggerExplosionAtLocked(
+                    sh.x, sh.z,
+                    radius = 9.5f,
+                    maxDmg = 105f,
+                    byPlayer = true,
+                    weaponName = "🚀 ضربة جوية"
+                )
+                pendingStrikes.removeAt(i)
+            }
         }
     }
 
@@ -2657,6 +2799,36 @@ class BattleSimulation {
                         gravity = -0.35f
                     )
                 )
+            }
+            if (car.vehicleType != 3 && abs(moveX) > 0.45f && abs(carSpeed) > 14.5f && carDriftTimer <= 0f) {
+                carDriftTimer = 0.055f
+                val fx = sin(player.yaw); val fz = cos(player.yaw)
+                val rx = -fz; val rz = fx
+                val rearSides = if (car.vehicleType == 1) floatArrayOf(0f) else floatArrayOf(-0.85f, 0.85f)
+                for (side in rearSides) {
+                    val wx = player.x - fx * 1.65f + rx * side
+                    val wz = player.z - fz * 1.65f + rz * side
+                    spawnParticleLocked(
+                        ParticleFx(
+                            x = wx, y = player.y + 0.14f, z = wz,
+                            vx = -fx * 2.2f + rx * (-moveX * 2.5f) + r(-0.4f, 0.4f),
+                            vy = r(0.55f, 1.45f),
+                            vz = -fz * 2.2f + rz * (-moveX * 2.5f) + r(-0.4f, 0.4f),
+                            maxAge = 0.48f, size = 0.36f, kind = 3,
+                            colorHex = "#cfc9bc", gravity = -0.25f
+                        )
+                    )
+                    spawnParticleLocked(
+                        ParticleFx(
+                            x = wx, y = player.y + 0.16f, z = wz,
+                            vx = -fx * r(3.5f, 6.5f) + r(-1.5f, 1.5f),
+                            vy = r(1.2f, 2.8f),
+                            vz = -fz * r(3.5f, 6.5f) + r(-1.5f, 1.5f),
+                            maxAge = 0.24f, size = 0.09f, kind = 2,
+                            colorHex = "#ffcc55", emissiveHex = "#ff7711", gravity = 6f
+                        )
+                    )
+                }
             }
             nitroExhaustTimer = max(0f, nitroExhaustTimer - dt)
             if (nitroActiveNow && nitroExhaustTimer <= 0f) {
@@ -3563,7 +3735,8 @@ class BattleSimulation {
         if (isPlayer) {
             if (e.magAmmo <= 0) {
                 if (config.mode == "training" || e.ammo > 0) {
-                    e.reloadingTimer = if (e.hasExtendedMag) 0.95f else 1.35f
+                    val reloadMul = GameCatalog.upgradeReloadMultiplier(config.weaponSkinId, config.upgrades)
+                    e.reloadingTimer = (if (e.hasExtendedMag) 0.95f else 1.35f) * reloadMul
                     enqueueSoundLocked(SfxType.RELOAD)
                 } else if (emptyClickCooldown <= 0f) {
                     emptyClickCooldown = 0.35f
@@ -3726,7 +3899,8 @@ class BattleSimulation {
         }
 
         if (isPlayer && e.magAmmo <= 0 && e.ammo > 0) {
-            e.reloadingTimer = if (e.hasExtendedMag) 0.95f else 1.35f
+            val reloadMul = GameCatalog.upgradeReloadMultiplier(config.weaponSkinId, config.upgrades)
+            e.reloadingTimer = (if (e.hasExtendedMag) 0.95f else 1.35f) * reloadMul
             enqueueSoundLocked(SfxType.RELOAD)
         }
     }
@@ -3743,6 +3917,9 @@ class BattleSimulation {
         }
         if (isLongShot) {
             player.matchCoins += 20
+        }
+        if (GameCatalog.upgradeLevelFor(config.weaponSkinId, config.upgrades) >= 5) {
+            player.matchCoins += 10
         }
         killBannerTitle = when {
             killStreak >= 5 -> "👑 سيطرة كاملة! ($killStreak قتلى)"

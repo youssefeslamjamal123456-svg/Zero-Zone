@@ -89,6 +89,38 @@ data class PlayerProfile(
     fun rpPoints(): Long = (suitPity["_rp_pts"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: (xp / 3L)
     fun rpLevel(): Int = (1 + (rpPoints() / 100L).toInt()).coerceAtLeast(1)
     fun rpTierClaimed(): Int = (weaponUpgrades["_rp_tclm"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+
+    // Packed pass points in suitPity:
+    // _pp_a: bits 0..19 = Bonus Pass pts, bits 20..39 = Prize Path pts, bits 40..59 = Storm Pass pts
+    // _pp_b: bits 0..19 = Hunter Pass pts, bit 20 = Bonus Pass Elite unlocked
+    // _pp_c: bits 0..11 = Bonus claimed tier, 12..23 = Prize Path claimed, 24..35 = Storm claimed, 36..47 = Hunter claimed
+    fun passPoints(passCode: String): Long = when (passCode) {
+        "rp" -> rpPoints()
+        "bp" -> unpack20((suitPity["_pp_a"] as? Number)?.toLong() ?: 0L, 0)
+        "pp" -> unpack20((suitPity["_pp_a"] as? Number)?.toLong() ?: 0L, 20)
+        "sp" -> unpack20((suitPity["_pp_a"] as? Number)?.toLong() ?: 0L, 40)
+        "hp" -> unpack20((suitPity["_pp_b"] as? Number)?.toLong() ?: 0L, 0)
+        else -> 0L
+    }
+
+    fun passLevel(passCode: String, ptsPerTier: Long = 100L): Int =
+        (1 + (passPoints(passCode) / ptsPerTier).toInt()).coerceAtLeast(1)
+
+    fun isBonusPassElite(): Boolean =
+        ((((suitPity["_pp_b"] as? Number)?.toLong() ?: 0L) ushr 20) and 1L) == 1L
+
+    fun passTierClaimed(passCode: String): Int {
+        if (passCode == "rp") return rpTierClaimed()
+        val packed = (suitPity["_pp_c"] as? Number)?.toLong() ?: 0L
+        return when (passCode) {
+            "bp" -> ((packed ushr 0) and 0xFFFL).toInt()
+            "pp" -> ((packed ushr 12) and 0xFFFL).toInt()
+            "sp" -> ((packed ushr 24) and 0xFFFL).toInt()
+            "hp" -> ((packed ushr 36) and 0xFFFL).toInt()
+            else -> 0
+        }
+    }
+
     fun dailyStreakDay(): Int = (suitPity["_daily_day"] as? Number)?.toInt()?.coerceIn(0, 7) ?: 0
     fun dailyLastEpochDay(): Long = (suitPity["_daily_epoch"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
     fun careerHeadshots(): Long = (suitPity["_hs"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
@@ -97,8 +129,35 @@ data class PlayerProfile(
     fun careerSniperKills(): Long = (suitPity["_snp"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
     fun careerDropsLooted(): Long = (suitPity["_drops"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
     fun careerBestStreak(): Long = (suitPity["_stk"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
-    fun missionCycle(slot: Int): Int = (weaponUpgrades["_mc_$slot"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
-    fun missionBaseline(slot: Int): Long = (weaponUpgrades["_mb_$slot"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+
+    fun missionCycle(slot: Int): Int = passMissionCycle("rp", slot)
+    fun missionBaseline(slot: Int): Long = passMissionBaseline("rp", slot)
+
+    fun passMissionCycle(passCode: String, slot: Int): Int {
+        val pairKey = "_m_${passCode}_${slot / 2}"
+        val raw = (weaponUpgrades[pairKey] as? Number)?.toLong()
+        if (raw != null) {
+            val half = if (slot % 2 == 0) raw and 0x1FFFFFFFL else (raw ushr 29) and 0x1FFFFFFFL
+            return ((half ushr 21) and 0xFFL).toInt()
+        }
+        if (passCode == "rp") {
+            return (weaponUpgrades["_mc_$slot"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+        }
+        return 0
+    }
+
+    fun passMissionBaseline(passCode: String, slot: Int): Long {
+        val pairKey = "_m_${passCode}_${slot / 2}"
+        val raw = (weaponUpgrades[pairKey] as? Number)?.toLong()
+        if (raw != null) {
+            val half = if (slot % 2 == 0) raw and 0x1FFFFFFFL else (raw ushr 29) and 0x1FFFFFFFL
+            return half and 0x1FFFFFL
+        }
+        if (passCode == "rp") {
+            return (weaponUpgrades["_mb_$slot"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        }
+        return 0L
+    }
 
     fun upgradesAsIntMap(): Map<String, Int> =
         weaponUpgrades
@@ -113,17 +172,75 @@ data class PlayerProfile(
     }.toMap()
 
     companion object {
+        private fun unpack20(packed: Long, shift: Int): Long =
+            ((packed ushr shift) and 0xFFFFFL).coerceAtLeast(0L)
+
+        fun packPassPointsA(bpPts: Long, ppPts: Long, spPts: Long): Long {
+            val a = bpPts.coerceIn(0L, 0xFFFFFL)
+            val b = ppPts.coerceIn(0L, 0xFFFFFL) shl 20
+            val c = spPts.coerceIn(0L, 0xFFFFFL) shl 40
+            return a or b or c
+        }
+
+        fun packPassPointsB(hpPts: Long, bpElite: Boolean): Long {
+            val a = hpPts.coerceIn(0L, 0xFFFFFL)
+            val b = if (bpElite) (1L shl 20) else 0L
+            return a or b
+        }
+
+        fun packPassClaimed(bpTier: Int, ppTier: Int, spTier: Int, hpTier: Int): Long {
+            val a = bpTier.coerceIn(0, 4095).toLong()
+            val b = ppTier.coerceIn(0, 4095).toLong() shl 12
+            val c = spTier.coerceIn(0, 4095).toLong() shl 24
+            val d = hpTier.coerceIn(0, 4095).toLong() shl 36
+            return a or b or c or d
+        }
+
+        fun updatePackedMissionPair(
+            upgrades: MutableMap<String, Long>,
+            passCode: String,
+            slot: Int,
+            newCycle: Int,
+            newBaseline: Long
+        ) {
+            val pairIndex = slot / 2
+            val pairKey = "_m_${passCode}_$pairIndex"
+            val existingRaw = (upgrades[pairKey] as? Number)?.toLong() ?: run {
+                if (passCode == "rp") {
+                    val s0 = pairIndex * 2
+                    val s1 = s0 + 1
+                    val c0 = (upgrades["_mc_$s0"] as? Number)?.toLong()?.coerceIn(0L, 255L) ?: 0L
+                    val b0 = (upgrades["_mb_$s0"] as? Number)?.toLong()?.coerceIn(0L, 0x1FFFFFL) ?: 0L
+                    val c1 = (upgrades["_mc_$s1"] as? Number)?.toLong()?.coerceIn(0L, 255L) ?: 0L
+                    val b1 = (upgrades["_mb_$s1"] as? Number)?.toLong()?.coerceIn(0L, 0x1FFFFFL) ?: 0L
+                    ((c0 shl 21) or b0) or (((c1 shl 21) or b1) shl 29)
+                } else 0L
+            }
+            val halfVal = ((newCycle.coerceIn(0, 255).toLong() shl 21) or newBaseline.coerceIn(0L, 0x1FFFFFL))
+            val updatedRaw = if (slot % 2 == 0) {
+                (existingRaw and (0x1FFFFFFFL shl 29)) or halfVal
+            } else {
+                (existingRaw and 0x1FFFFFFFL) or (halfVal shl 29)
+            }
+            upgrades[pairKey] = updatedRaw
+            if (passCode == "rp") {
+                upgrades.remove("_mc_$slot")
+                upgrades.remove("_mb_$slot")
+            }
+        }
+
+        fun compactLongMap(map: Map<String, Long>): Map<String, Long> =
+            map.filter { (k, v) -> k.startsWith("_") || v != 0L }
+
         fun computeFriendCode(userId: String): String {
             val clean = userId.filter { it.isLetterOrDigit() }.uppercase()
             val suffix = if (clean.length >= 6) clean.take(6) else clean.padEnd(6, '7')
             return "ZZ$suffix"
         }
 
-        fun defaultSuitMap(): Map<String, Long> =
-            GameCatalog.SUIT_SETS.associate { it.id to 0L }
+        fun defaultSuitMap(): Map<String, Long> = emptyMap()
 
-        fun defaultUpgradeMap(): Map<String, Long> =
-            GameCatalog.UPGRADEABLE_WEAPONS.associate { it.id to 0L }
+        fun defaultUpgradeMap(): Map<String, Long> = emptyMap()
 
         fun defaultSettingsMap(): Map<String, Long> = mapOf(
             "aimAssist" to 1L,

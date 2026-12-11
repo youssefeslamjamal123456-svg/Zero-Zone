@@ -17,6 +17,7 @@ import com.example.engine3d.HudSnapshot
 import com.example.engine3d.LobbyPreviewState
 import com.example.engine3d.MatchConfig
 import com.example.game.GameCatalog
+import com.example.game.PassKind
 import com.example.game.PassMissionEngine
 import com.example.game.SkinItem
 import com.example.game.SkinType
@@ -45,7 +46,7 @@ import kotlin.random.Random
 
 enum class LobbyTab(val code: String, val title: String) {
     PLAY("p", "🎮 لعب"),
-    PASS("b", "🎖️ رويال باس"),
+    PASS("b", "🎖️ الباسات"),
     ROOMS("r", "🌐 رومات"),
     FRIENDS("f", "👥 أصدقاء"),
     ZZC_STORE("z", "⚡ شحن ZC"),
@@ -527,8 +528,8 @@ class GameViewModel(
                 "coins" to coins,
                 "materials" to mats,
                 "ownedSkins" to owned.distinct(),
-                "suitPity" to pityMap,
-                "suitCoins" to suitCoinsMap
+                "suitPity" to PlayerProfile.compactLongMap(pityMap),
+                "suitCoins" to PlayerProfile.compactLongMap(suitCoinsMap)
             )
         )
         _gachaResult.value = GachaResultUi(
@@ -557,7 +558,7 @@ class GameViewModel(
         suitCoinsMap[suitId] = (currentTokens - price).toLong()
         updateFields(
             mapOf(
-                "suitCoins" to suitCoinsMap,
+                "suitCoins" to PlayerProfile.compactLongMap(suitCoinsMap),
                 "ownedSkins" to (profile.ownedSkins + skin.id).distinct()
             ),
             successMsg = "✅ اشتريت ${skin.name}"
@@ -638,51 +639,85 @@ class GameViewModel(
         )
     }
 
-    fun claimRotatingMission(profile: PlayerProfile, slot: Int) {
-        val mission = PassMissionEngine.missionForSlot(profile, slot)
+    private fun applyPassPoints(
+        pity: MutableMap<String, Long>,
+        profile: PlayerProfile,
+        passKind: PassKind,
+        delta: Long
+    ) {
+        if (delta <= 0L) return
+        when (passKind) {
+            PassKind.ROYALE -> {
+                val cur = (pity["_rp_pts"] as? Number)?.toLong() ?: profile.rpPoints()
+                pity["_rp_pts"] = cur + delta
+            }
+            PassKind.BONUS, PassKind.PRIZE_PATH, PassKind.STORM -> {
+                val curA = (pity["_pp_a"] as? Number)?.toLong() ?: 0L
+                val bp = ((curA ushr 0) and 0xFFFFFL) + (if (passKind == PassKind.BONUS) delta else 0L)
+                val pp = ((curA ushr 20) and 0xFFFFFL) + (if (passKind == PassKind.PRIZE_PATH) delta else 0L)
+                val sp = ((curA ushr 40) and 0xFFFFFL) + (if (passKind == PassKind.STORM) delta else 0L)
+                pity["_pp_a"] = PlayerProfile.packPassPointsA(bp, pp, sp)
+            }
+            PassKind.HUNTER -> {
+                val curB = (pity["_pp_b"] as? Number)?.toLong() ?: 0L
+                val hp = (curB and 0xFFFFFL) + delta
+                val elite = ((curB ushr 20) and 1L) == 1L
+                pity["_pp_b"] = PlayerProfile.packPassPointsB(hp, elite)
+            }
+        }
+    }
+
+    fun claimRotatingMission(profile: PlayerProfile, slot: Int, passKind: PassKind = PassKind.ROYALE) {
+        val mission = PassMissionEngine.missionForSlot(profile, slot, passKind)
         if (!mission.completed) {
             _bannerMessage.value = "⚠️ أكمل متطلبات المهمة أولاً (${mission.progress}/${mission.target})"
             return
         }
         val upgrades = profile.weaponUpgrades.toMutableMap()
-        upgrades["_mc_$slot"] = (mission.cycle + 1).toLong()
-        upgrades["_mb_$slot"] = PassMissionEngine.metricValue(profile, mission.metric)
+        val nextCycle = mission.cycle + 1
+        val nextMetric = PassMissionEngine.metricFor(passKind, slot, nextCycle)
+        val nextBase = PassMissionEngine.metricValue(profile, nextMetric)
+        PlayerProfile.updatePackedMissionPair(upgrades, passKind.code, slot, nextCycle, nextBase)
+
         val pity = profile.suitPity.toMutableMap()
-        pity["_rp_pts"] = profile.rpPoints() + mission.rewardRp
+        applyPassPoints(pity, profile, passKind, mission.rewardRp)
 
         updateFields(
             mapOf(
                 "coins" to (profile.coins + mission.rewardCoins),
                 "zzc" to (profile.zzc + mission.rewardZzc),
                 "materials" to (profile.materials + mission.rewardMaterials),
-                "weaponUpgrades" to upgrades,
-                "suitPity" to pity
+                "weaponUpgrades" to PlayerProfile.compactLongMap(upgrades),
+                "suitPity" to PlayerProfile.compactLongMap(pity)
             ),
-            successMsg = "🎖️ تم الاستلام (+${mission.rewardRp} RP) وتجددت بمهمة جديدة أقوى!"
+            successMsg = "🎖️ تم الاستلام (+${mission.rewardRp} ${passKind.ptsCode}) وتجددت بمهمة جديدة!"
         )
     }
 
-    fun rerollRotatingMission(profile: PlayerProfile, slot: Int) {
+    fun rerollRotatingMission(profile: PlayerProfile, slot: Int, passKind: PassKind = PassKind.ROYALE) {
         val cost = 50L
         if (profile.coins < cost) {
             _bannerMessage.value = "⚠️ تحتاج 50 🪙 لتبديل المهمة بمهمة جديدة"
             return
         }
-        val mission = PassMissionEngine.missionForSlot(profile, slot)
+        val mission = PassMissionEngine.missionForSlot(profile, slot, passKind)
         val upgrades = profile.weaponUpgrades.toMutableMap()
-        upgrades["_mc_$slot"] = (mission.cycle + 1).toLong()
-        upgrades["_mb_$slot"] = PassMissionEngine.metricValue(profile, mission.metric)
+        val nextCycle = mission.cycle + 1
+        val nextMetric = PassMissionEngine.metricFor(passKind, slot, nextCycle)
+        val nextBase = PassMissionEngine.metricValue(profile, nextMetric)
+        PlayerProfile.updatePackedMissionPair(upgrades, passKind.code, slot, nextCycle, nextBase)
+
         updateFields(
             mapOf(
                 "coins" to (profile.coins - cost),
-                "weaponUpgrades" to upgrades
+                "weaponUpgrades" to PlayerProfile.compactLongMap(upgrades)
             ),
-            successMsg = "🔄 تم تجديد المهمة بتحدي جديد!"
+            successMsg = "🔄 تم تجديد المهمة بتحدي جديد مختلف!"
         )
     }
 
-    fun claimAllMissions(profile: PlayerProfile) {
-        val completed = PassMissionEngine.allActiveMissions(profile).filter { it.completed }
+    fun claimAllMissions(profile: PlayerProfile, passKind: PassKind = PassKind.ROYALE) {
+        val completed = PassMissionEngine.allActiveMissions(profile, passKind).filter { it.completed }
         if (completed.isEmpty()) {
             _bannerMessage.value = "ℹ️ مفيش مهام مكتملة حالياً — العب وهي تتجدد تلقائياً!"
             return
@@ -691,39 +726,54 @@ class GameViewModel(
         var totalCoins = 0L
         var totalZzc = 0L
         var totalMats = 0L
-        var totalRp = 0L
+        var totalPts = 0L
         for (m in completed) {
-            upgrades["_mc_${m.slot}"] = (m.cycle + 1).toLong()
-            upgrades["_mb_${m.slot}"] = PassMissionEngine.metricValue(profile, m.metric)
+            val nextCycle = m.cycle + 1
+            val nextMetric = PassMissionEngine.metricFor(passKind, m.slot, nextCycle)
+            val nextBase = PassMissionEngine.metricValue(profile, nextMetric)
+            PlayerProfile.updatePackedMissionPair(upgrades, passKind.code, m.slot, nextCycle, nextBase)
             totalCoins += m.rewardCoins
             totalZzc += m.rewardZzc
             totalMats += m.rewardMaterials
-            totalRp += m.rewardRp
+            totalPts += m.rewardRp
         }
         val pity = profile.suitPity.toMutableMap()
-        pity["_rp_pts"] = profile.rpPoints() + totalRp
+        applyPassPoints(pity, profile, passKind, totalPts)
 
         updateFields(
             mapOf(
                 "coins" to (profile.coins + totalCoins),
                 "zzc" to (profile.zzc + totalZzc),
                 "materials" to (profile.materials + totalMats),
-                "weaponUpgrades" to upgrades,
-                "suitPity" to pity
+                "weaponUpgrades" to PlayerProfile.compactLongMap(upgrades),
+                "suitPity" to PlayerProfile.compactLongMap(pity)
             ),
-            successMsg = "⚡ استلمت ${completed.size} مهام (+$totalCoins 🪙, +$totalRp RP) وتجددت مكانها فوراً!"
+            successMsg = "⚡ استلمت ${completed.size} مهام (+$totalCoins 🪙, +$totalPts ${passKind.ptsCode}) وتجددت فوراً!"
         )
     }
 
-    fun claimNextRpTier(profile: PlayerProfile) {
-        val nextTier = profile.rpTierClaimed() + 1
-        if (profile.rpLevel() < nextTier) {
-            _bannerMessage.value = "🔒 اجمع المزيد من نقاط RP للوصول لمستوى RP $nextTier"
+    fun claimNextRpTier(profile: PlayerProfile) = claimNextPassTier(profile, PassKind.ROYALE)
+
+    fun claimNextPassTier(profile: PlayerProfile, passKind: PassKind) {
+        val nextTier = profile.passTierClaimed(passKind.code) + 1
+        if (profile.passLevel(passKind.code) < nextTier) {
+            _bannerMessage.value = "🔒 اجمع المزيد من نقاط ${passKind.ptsCode} للوصول لمستوى $nextTier"
             return
         }
-        val reward = PassMissionEngine.tierRewardFor(nextTier)
+        val isElite = passKind == PassKind.BONUS && profile.isBonusPassElite()
+        val reward = PassMissionEngine.tierRewardFor(nextTier, passKind, isElite)
         val upgrades = profile.weaponUpgrades.toMutableMap()
-        upgrades["_rp_tclm"] = nextTier.toLong()
+        val pity = profile.suitPity.toMutableMap()
+
+        if (passKind == PassKind.ROYALE) {
+            upgrades["_rp_tclm"] = nextTier.toLong()
+        } else {
+            val bp = if (passKind == PassKind.BONUS) nextTier else profile.passTierClaimed("bp")
+            val pp = if (passKind == PassKind.PRIZE_PATH) nextTier else profile.passTierClaimed("pp")
+            val sp = if (passKind == PassKind.STORM) nextTier else profile.passTierClaimed("sp")
+            val hp = if (passKind == PassKind.HUNTER) nextTier else profile.passTierClaimed("hp")
+            pity["_pp_c"] = PlayerProfile.packPassClaimed(bp, pp, sp, hp)
+        }
         val nextOwned = if (reward.bonusSkinId != null) {
             (profile.ownedSkins + reward.bonusSkinId).distinct()
         } else {
@@ -735,9 +785,35 @@ class GameViewModel(
                 "zzc" to (profile.zzc + reward.zzc),
                 "materials" to (profile.materials + reward.materials),
                 "ownedSkins" to nextOwned,
-                "weaponUpgrades" to upgrades
+                "weaponUpgrades" to PlayerProfile.compactLongMap(upgrades),
+                "suitPity" to PlayerProfile.compactLongMap(pity)
             ),
-            successMsg = "🏆 مبروك! استلمت مكافأة مستوى RP $nextTier!"
+            successMsg = "🏆 مبروك! استلمت جائزة ${passKind.ptsCode} مستوى $nextTier!"
+        )
+    }
+
+    fun activateBonusPassElite(profile: PlayerProfile) {
+        if (profile.isBonusPassElite()) {
+            _bannerMessage.value = "💎 بونص باس النخبة مفعّل بالفعل!"
+            return
+        }
+        val cost = 120L
+        if (profile.zzc < cost) {
+            _bannerMessage.value = "⚡ تحتاج 120 ZC لتفعيل بونص باس النخبة (+50% جوائز + 300 BP)"
+            return
+        }
+        val pity = profile.suitPity.toMutableMap()
+        applyPassPoints(pity, profile, PassKind.BONUS, 300L)
+        val curB = (pity["_pp_b"] as? Number)?.toLong() ?: 0L
+        pity["_pp_b"] = PlayerProfile.packPassPointsB(curB and 0xFFFFFL, bpElite = true)
+
+        updateFields(
+            mapOf(
+                "zzc" to (profile.zzc - cost),
+                "materials" to (profile.materials + 8L),
+                "suitPity" to PlayerProfile.compactLongMap(pity)
+            ),
+            successMsg = "💎 تم تفعيل بونص باس النخبة! (+300 BP و +8 🔩 و +50% مكافآت)"
         )
     }
 
@@ -807,7 +883,7 @@ class GameViewModel(
         updateFields(
             mapOf(
                 "materials" to profile.materials - need,
-                "weaponUpgrades" to upgrades
+                "weaponUpgrades" to PlayerProfile.compactLongMap(upgrades)
             ),
             successMsg = "🔧 تم التطوير إلى المستوى ${lvl + 1}"
         )
@@ -1186,15 +1262,26 @@ class GameViewModel(
         val levelBonusCoins = levelsGained * 250
         val levelBonusZzc = levelsGained * 10L
 
-        val updatedSuitPity = profile.suitPity.toMutableMap().apply {
-            this["_rp_pts"] = profile.rpPoints() + earnedRp
-            this["_hs"] = profile.careerHeadshots() + snap.matchHeadshots.toLong()
-            this["_dmg"] = profile.careerDamage() + snap.matchDamage.toLong()
-            this["_zmb"] = profile.careerZombieKills() + snap.matchZombieKills.toLong()
-            this["_snp"] = profile.careerSniperKills() + snap.matchSniperKills.toLong()
-            this["_drops"] = profile.careerDropsLooted() + snap.matchDropsLooted.toLong()
-            this["_stk"] = max(profile.careerBestStreak(), snap.matchMaxStreak.toLong())
-        }
+        val earnedBp = (kills * 10L + (if (won) 50L else 15L) + snap.matchDamage.toLong() / 60L).coerceAtLeast(15L)
+        val earnedPp = (kills * 10L + snap.matchDropsLooted * 35L + (if (won) 60L else 20L)).coerceAtLeast(15L)
+        val earnedSp = (kills * 12L + snap.matchHeadshots * 14L + snap.matchMaxStreak * 18L + (if (won) 45L else 10L)).coerceAtLeast(15L)
+        val earnedHp = (snap.matchZombieKills * 10L + snap.matchSniperKills * 16L + snap.matchDropsLooted * 30L + kills * 6L + 20L).coerceAtLeast(20L)
+
+        val updatedSuitPity = PlayerProfile.compactLongMap(
+            profile.suitPity.toMutableMap().apply {
+                this["_rp_pts"] = profile.rpPoints() + earnedRp
+                this["_hs"] = profile.careerHeadshots() + snap.matchHeadshots.toLong()
+                this["_dmg"] = profile.careerDamage() + snap.matchDamage.toLong()
+                this["_zmb"] = profile.careerZombieKills() + snap.matchZombieKills.toLong()
+                this["_snp"] = profile.careerSniperKills() + snap.matchSniperKills.toLong()
+                this["_drops"] = profile.careerDropsLooted() + snap.matchDropsLooted.toLong()
+                this["_stk"] = max(profile.careerBestStreak(), snap.matchMaxStreak.toLong())
+                applyPassPoints(this, profile, PassKind.BONUS, earnedBp)
+                applyPassPoints(this, profile, PassKind.PRIZE_PATH, earnedPp)
+                applyPassPoints(this, profile, PassKind.STORM, earnedSp)
+                applyPassPoints(this, profile, PassKind.HUNTER, earnedHp)
+            }
+        )
 
         _lastCoinsAwarded.value = earnedCoins + levelBonusCoins
         _lastXpAwarded.value = earnedXp

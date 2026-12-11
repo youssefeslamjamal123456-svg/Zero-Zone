@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,16 +55,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.audio.SfxType
+import com.example.audio.SoundEngine
 import com.example.billing.PlayBillingManager
 import com.example.data.GameSettings
 import com.example.data.MatchRecord
 import com.example.data.PlayerProfile
 import com.example.game.ActivePassMission
 import com.example.game.GameCatalog
+import com.example.game.PassKind
 import com.example.game.PassMissionEngine
 import com.example.game.SkinType
 import com.example.ui.theme.AmberGold
@@ -345,7 +351,7 @@ fun LobbyScreen(
                                     onBuySuitTokenItem = { viewModel.buySuitItemWithTokens(profile, it) },
                                     onOpenCrate = { id, count -> viewModel.openCrate(profile, id, count) }
                                 )
-                                LobbyTab.UPGRADE -> UpgradeTab(profile, viewModel)
+                                LobbyTab.UPGRADE -> UpgradeTab(profile, viewModel, onPreviewSkin)
                                 LobbyTab.CAREER -> CareerTab(profile, matchesState)
                                 LobbyTab.SETTINGS -> SettingsTab(profile, viewModel)
                             }
@@ -548,9 +554,26 @@ private fun ShopTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UpgradeTab(profile: PlayerProfile, viewModel: GameViewModel) {
+private fun UpgradeTab(
+    profile: PlayerProfile,
+    viewModel: GameViewModel,
+    onPreviewSkin: (String?) -> Unit
+) {
+    val soundEngine = remember { SoundEngine() }
+    LaunchedEffect(profile.settingsObj().soundEnabled) {
+        soundEngine.enabled = profile.settingsObj().soundEnabled
+    }
+    DisposableEffect(soundEngine) {
+        onDispose { soundEngine.release() }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("🔩 خامات التطوير: ${profile.materials}", style = MaterialTheme.typography.titleMedium, color = TacticalTeal)
+        Text(
+            text = "⚡ Lv.3: سرعة التعمير +14% • Lv.5: تعمير +22% + 10💰 لكل قتلة + إشعاع أسطوري",
+            style = MaterialTheme.typography.labelSmall,
+            color = AmberGold
+        )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -559,20 +582,53 @@ private fun UpgradeTab(profile: PlayerProfile, viewModel: GameViewModel) {
                 val lvl = profile.upgradeLevel(up.id)
                 val owned = profile.ownedSkins.contains("${up.id}w")
                 val glow = Color(GameCatalog.parseColorInt(up.glowColor))
+                val reloadTag = when {
+                    lvl >= 5 -> "⚡ تعمير +22% • +10💰/قتلة"
+                    lvl >= 3 -> "⚡ سرعة التعمير +14%"
+                    else -> "🔒 التعمير السريع عند Lv.3"
+                }
                 Surface(
                     color = Color(0x26FFFFFF),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
-                        .width(156.dp)
+                        .width(172.dp)
                         .border(1.5.dp, glow.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(up.weaponName, color = glow, style = MaterialTheme.typography.titleMedium)
                         Text("مستوى $lvl/5 • ضرر +${lvl * 10}%", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = reloadTag,
+                            color = if (lvl >= 3) TacticalTeal else Color.White.copy(alpha = 0.6f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = { onPreviewSkin("${up.id}w") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("preview_up_${up.id}")
+                            ) {
+                                Text("👁️", fontSize = 14.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { soundEngine.play(sfxTypeForUpgradeWeapon(up.weaponName)) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("sfx_up_${up.id}")
+                            ) {
+                                Text("🔊", fontSize = 14.sp)
+                            }
+                        }
                         if (!owned) {
                             Text("🔒 افتح السلاح من البدلة", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.labelSmall)
                         } else if (lvl >= 5) {
@@ -581,7 +637,10 @@ private fun UpgradeTab(profile: PlayerProfile, viewModel: GameViewModel) {
                             Button(
                                 onClick = { viewModel.upgradeWeapon(profile, up.id) },
                                 colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("upgrade_btn_${up.id}")
                             ) {
                                 Text("تطوير 🔩${(lvl + 1) * 3}", fontWeight = FontWeight.Bold)
                             }
@@ -590,6 +649,15 @@ private fun UpgradeTab(profile: PlayerProfile, viewModel: GameViewModel) {
                 }
             }
         }
+    }
+}
+
+private fun sfxTypeForUpgradeWeapon(name: String): Int {
+    val n = name.lowercase()
+    return when {
+        n.contains("awm") || n.contains("kar98") || n.contains("m24") || n.contains("slr") || n.contains("mk14") -> SfxType.SHOT_SNIPER
+        n.contains("vector") || n.contains("bizon") || n.contains("p90") || n.contains("ump") -> SfxType.SHOT_SMG
+        else -> SfxType.SHOT_AR
     }
 }
 
@@ -917,125 +985,301 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
-    val rpPts = profile.rpPoints()
-    val rpLvl = profile.rpLevel()
-    val rpInLvl = rpPts % PassMissionEngine.RP_PER_TIER
-    val rpFrac = (rpInLvl.toFloat() / PassMissionEngine.RP_PER_TIER.toFloat()).coerceIn(0f, 1f)
-    val missions = remember(profile) { PassMissionEngine.allActiveMissions(profile) }
+    var selectedPass by remember { mutableStateOf(PassKind.ROYALE) }
+    val passPts = profile.passPoints(selectedPass.code)
+    val passLvl = profile.passLevel(selectedPass.code)
+    val ptsInLvl = passPts % PassMissionEngine.RP_PER_TIER
+    val ptsFrac = (ptsInLvl.toFloat() / PassMissionEngine.RP_PER_TIER.toFloat()).coerceIn(0f, 1f)
+    val missions = remember(profile, selectedPass) { PassMissionEngine.allActiveMissions(profile, selectedPass) }
     val completedCount = missions.count { it.completed }
-    val nextClaimableTier = profile.rpTierClaimed() + 1
+    val nextClaimableTier = profile.passTierClaimed(selectedPass.code) + 1
+    val isBonusElite = profile.isBonusPassElite()
+
+    val colA = Color(GameCatalog.parseColorInt(selectedPass.colorA))
+    val colB = Color(GameCatalog.parseColorInt(selectedPass.colorB))
+    val accentCol = Color(GameCatalog.parseColorInt(selectedPass.accentHex))
+
     val todayEpoch = System.currentTimeMillis() / 86_400_000L
     val claimedDailyToday = profile.dailyLastEpochDay() == todayEpoch
     val streakDay = profile.dailyStreakDay()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // RP Header Banner
-        Surface(
-            color = Color(0x443B290A),
-            shape = RoundedCornerShape(14.dp),
+        // 5-Pass Selector Pill Bar
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.5.dp, AmberGold, RoundedCornerShape(14.dp))
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PassKind.entries.forEach { pass ->
+                val isSelected = selectedPass == pass
+                val pAccent = Color(GameCatalog.parseColorInt(pass.accentHex))
+                val readyCount = remember(profile, pass) {
+                    PassMissionEngine.allActiveMissions(profile, pass).count { it.completed }
+                }
+                Surface(
+                    color = if (isSelected) pAccent else Color(0x33161E1C),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) Color.White else pAccent.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { selectedPass = pass }
+                        .testTag("select_pass_${pass.code}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = pass.tabLabel,
+                            color = if (isSelected) Color.Black else Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp
+                        )
+                        if (readyCount > 0) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) Color.Black else Color(0xFF42E67C))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "$readyCount",
+                                    color = if (isSelected) pAccent else Color.Black,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Selected Pass Header Banner
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.linearGradient(listOf(colA, colB)))
+                .border(1.5.dp, accentCol, RoundedCornerShape(14.dp))
+                .padding(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "🎖️ رويال باس لا نهائي — الموسم الأسطوري",
-                        color = AmberGold,
+                        text = selectedPass.title,
+                        color = accentCol,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    Text(
+                        text = "${selectedPass.ptsCode} Lv.$passLvl",
+                        color = Color(0xFF5CE1FF),
                         fontWeight = FontWeight.ExtraBold
                     )
-                    Text("RP Lv.$rpLvl", color = Color(0xFF5CE1FF), fontWeight = FontWeight.ExtraBold)
                 }
                 LinearProgressIndicator(
-                    progress = { rpFrac },
-                    color = AmberGold,
+                    progress = { ptsFrac },
+                    color = accentCol,
                     trackColor = Color.White.copy(alpha = 0.16f),
                     modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
                 )
                 Text(
-                    text = "نقاط الباس: $rpInLvl / ${PassMissionEngine.RP_PER_TIER} للمستوى التالي • كل مهمة بتتجدد فور استلامها تلقائياً!",
-                    color = Color.White.copy(alpha = 0.85f),
+                    text = when (selectedPass) {
+                        PassKind.STORM, PassKind.HUNTER ->
+                            "نقاط المسار: $ptsInLvl / ${PassMissionEngine.RP_PER_TIER} • كل مهمة تتجدد تلقائياً بتحدي مختلف تماماً!"
+                        else ->
+                            "نقاط الباس: $ptsInLvl / ${PassMissionEngine.RP_PER_TIER} للمستوى التالي • كل مهمة تتجدد فور استلامها!"
+                    },
+                    color = Color.White.copy(alpha = 0.88f),
                     style = MaterialTheme.typography.labelSmall
                 )
+                if (selectedPass == PassKind.BONUS) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isBonusElite) "👑 وضع النخبة مفعّل (+50% جوائز بكل مستوى)" else "🎁 بونص مجاني نشط • فعّل النخبة لمضاعفة الجوائز +50%",
+                            color = if (isBonusElite) Color(0xFF6DFF6D) else Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                        )
+                        if (!isBonusElite) {
+                            Button(
+                                onClick = { viewModel.activateBonusPassElite(profile) },
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("activate_bonus_elite_button")
+                            ) {
+                                Text("تفعيل النخبة 120⚡", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // 7-Day Daily Login Streak Card
-        Surface(
-            color = Color(0x330F2826),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.2.dp, TacticalTeal.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
-        ) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "📅 تسجيل الدخول اليومي (سلسلة $streakDay/7 أيام)",
-                        color = TacticalTeal,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.sp
-                    )
-                    Button(
-                        onClick = { viewModel.claimDailyLoginReward(profile) },
-                        enabled = !claimedDailyToday,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (claimedDailyToday) Color(0x44FFFFFF) else AmberGold,
-                            contentColor = Color.Black
-                        ),
-                        modifier = Modifier.testTag("claim_daily_reward_button")
+        // 7-Day Daily Login Streak Card on Royale Pass
+        if (selectedPass == PassKind.ROYALE) {
+            Surface(
+                color = Color(0x330F2826),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.2.dp, TacticalTeal.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (claimedDailyToday) "✓ استلمت اليوم" else "🎁 استلام مكافأة اليوم",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            text = "📅 تسجيل الدخول اليومي (سلسلة $streakDay/7 أيام)",
+                            color = TacticalTeal,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp
                         )
+                        Button(
+                            onClick = { viewModel.claimDailyLoginReward(profile) },
+                            enabled = !claimedDailyToday,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (claimedDailyToday) Color(0x44FFFFFF) else AmberGold,
+                                contentColor = Color.Black
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("claim_daily_reward_button")
+                        ) {
+                            Text(
+                                text = if (claimedDailyToday) "✓ استلمت اليوم" else "🎁 استلام مكافأة اليوم",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PassMissionEngine.DAILY_REWARDS.forEach { d ->
+                            val isPast = d.day <= streakDay
+                            val isNext = d.day == (streakDay % 7) + 1 && !claimedDailyToday
+                            Surface(
+                                color = when {
+                                    isNext -> Color(0x55FFB020)
+                                    isPast -> Color(0x3342E67C)
+                                    else -> Color(0x22FFFFFF)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .border(
+                                        1.dp,
+                                        when {
+                                            isNext -> AmberGold
+                                            isPast -> Color(0xFF42E67C)
+                                            else -> Color.White.copy(alpha = 0.2f)
+                                        },
+                                        RoundedCornerShape(10.dp)
+                                    )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("يوم ${d.day}", color = AmberGold, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text(d.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    if (isPast) Text("✓", color = Color(0xFF6DFF6D), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PassMissionEngine.DAILY_REWARDS.forEach { d ->
-                        val isPast = d.day <= streakDay
-                        val isNext = d.day == (streakDay % 7) + 1 && !claimedDailyToday
-                        Surface(
-                            color = when {
-                                isNext -> Color(0x55FFB020)
-                                isPast -> Color(0x3342E67C)
-                                else -> Color(0x22FFFFFF)
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .border(
-                                    1.dp,
-                                    when {
-                                        isNext -> AmberGold
-                                        isPast -> Color(0xFF42E67C)
-                                        else -> Color.White.copy(alpha = 0.2f)
-                                    },
-                                    RoundedCornerShape(10.dp)
-                                )
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text("يوم ${d.day}", color = AmberGold, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                                Text(d.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                if (isPast) Text("✓", color = Color(0xFF6DFF6D), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Visual Prize Path Node Trail on Prize Path
+        if (selectedPass == PassKind.PRIZE_PATH) {
+            Text("🗺️ مسار محطات طريق الجائزة (اضغط لاستلام المحطة الجاهزة)", color = AmberGold, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val startNode = (nextClaimableTier - 1).coerceAtLeast(1)
+                for (step in startNode..(startNode + 5)) {
+                    val stepReward = PassMissionEngine.tierRewardFor(step, PassKind.PRIZE_PATH)
+                    val claimed = step < nextClaimableTier
+                    val unlocked = passLvl >= step
+                    val canClaim = step == nextClaimableTier && unlocked
+                    val stepSkin = stepReward.bonusSkinId?.let { GameCatalog.findSkin(it)?.name }
+                    Surface(
+                        color = when {
+                            claimed -> Color(0x3320482A)
+                            canClaim -> Color(0x55FFB020)
+                            else -> Color(0x33161E1C)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .width(126.dp)
+                            .defaultMinSize(minHeight = 88.dp)
+                            .border(
+                                width = if (canClaim) 2.dp else 1.dp,
+                                color = when {
+                                    claimed -> Color(0xFF42E67C)
+                                    canClaim -> AmberGold
+                                    else -> Color.White.copy(alpha = 0.25f)
+                                },
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .let { m ->
+                                if (canClaim) m.clickable { viewModel.claimNextPassTier(profile, PassKind.PRIZE_PATH) } else m
                             }
+                            .testTag("prize_path_node_$step")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text("محطة #$step", color = AmberGold, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                            Text("🪙${stepReward.coins} • ⚡${stepReward.zzc}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            if (stepSkin != null) {
+                                Text("🎁 $stepSkin", color = Color(0xFF5CE1FF), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 1)
+                            } else {
+                                Text("🔩 +${stepReward.materials} خامة", color = TacticalTeal, fontSize = 10.sp)
+                            }
+                            Text(
+                                text = when {
+                                    claimed -> "✓ مستلمة"
+                                    canClaim -> "🎁 استلم الآن!"
+                                    unlocked -> "بالترتيب"
+                                    else -> "🔒 PP $step"
+                                },
+                                color = if (canClaim) Color(0xFF6DFF6D) else Color.White.copy(alpha = 0.7f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         }
                     }
                 }
@@ -1048,15 +1292,22 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("🎯 المهام المتجددة تلقائياً (6 خانات لا نهائية)", style = MaterialTheme.typography.titleMedium, color = AmberGold)
+            Text(
+                text = "🎯 مهام متجددة (${selectedPass.slotCount} خانات لا نهائية)",
+                style = MaterialTheme.typography.titleMedium,
+                color = accentCol,
+                modifier = Modifier.weight(1f).padding(end = 6.dp)
+            )
             Button(
-                onClick = { viewModel.claimAllMissions(profile) },
+                onClick = { viewModel.claimAllMissions(profile, selectedPass) },
                 enabled = completedCount > 0,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (completedCount > 0) Color(0xFF42E67C) else Color(0x33FFFFFF),
                     contentColor = Color.Black
                 ),
-                modifier = Modifier.testTag("claim_all_missions_button")
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("claim_all_missions_button")
             ) {
                 Text("⚡ استلام الكل ($completedCount)", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
             }
@@ -1065,16 +1316,17 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
         missions.forEach { m ->
             RotatingMissionCard(
                 mission = m,
-                onClaim = { viewModel.claimRotatingMission(profile, m.slot) },
-                onReroll = { viewModel.rerollRotatingMission(profile, m.slot) }
+                accentCol = accentCol,
+                onClaim = { viewModel.claimRotatingMission(profile, m.slot, selectedPass) },
+                onReroll = { viewModel.rerollRotatingMission(profile, m.slot, selectedPass) }
             )
         }
 
-        // Unlimited RP Tier Rewards Track
-        Text("🏆 جوائز مستويات الباس المتتالية (RP Tiers)", style = MaterialTheme.typography.titleMedium, color = TacticalTeal)
+        // Unlimited Tier Rewards Track for Selected Pass
+        Text("🏆 جوائز مستويات ${selectedPass.tabLabel}", style = MaterialTheme.typography.titleMedium, color = TacticalTeal)
         for (tier in nextClaimableTier..(nextClaimableTier + 3)) {
-            val tierReward = PassMissionEngine.tierRewardFor(tier)
-            val unlocked = rpLvl >= tier
+            val tierReward = PassMissionEngine.tierRewardFor(tier, selectedPass, isBonusElite)
+            val unlocked = passLvl >= tier
             val isNextClaim = tier == nextClaimableTier
             val skinName = tierReward.bonusSkinId?.let { GameCatalog.findSkin(it)?.name }
             val rewardDesc = buildString {
@@ -1088,7 +1340,7 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
                     .fillMaxWidth()
                     .border(
                         1.dp,
-                        if (isNextClaim && unlocked) AmberGold else Color.White.copy(alpha = 0.2f),
+                        if (isNextClaim && unlocked) accentCol else Color.White.copy(alpha = 0.2f),
                         RoundedCornerShape(12.dp)
                     )
             ) {
@@ -1101,19 +1353,21 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(tierReward.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                        Text(rewardDesc, color = AmberGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(rewardDesc, color = accentCol, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     if (isNextClaim && unlocked) {
                         Button(
-                            onClick = { viewModel.claimNextRpTier(profile) },
-                            colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-                            modifier = Modifier.testTag("claim_next_rp_tier_button")
+                            onClick = { viewModel.claimNextPassTier(profile, selectedPass) },
+                            colors = ButtonDefaults.buttonColors(containerColor = accentCol, contentColor = Color.Black),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("claim_next_tier_${selectedPass.code}")
                         ) {
                             Text("استلام 🎁", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     } else {
                         Text(
-                            text = if (unlocked) "جاهز بالترتيب" else "🔒 RP $tier",
+                            text = if (unlocked) "جاهز بالترتيب" else "🔒 ${selectedPass.ptsCode} $tier",
                             color = Color.White.copy(alpha = 0.65f),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -1128,6 +1382,7 @@ private fun RoyalePassTab(profile: PlayerProfile, viewModel: GameViewModel) {
 @Composable
 private fun RotatingMissionCard(
     mission: ActivePassMission,
+    accentCol: Color,
     onClaim: () -> Unit,
     onReroll: () -> Unit
 ) {
@@ -1138,7 +1393,7 @@ private fun RotatingMissionCard(
             .fillMaxWidth()
             .border(
                 1.2.dp,
-                if (mission.completed) AmberGold else Color.White.copy(alpha = 0.18f),
+                if (mission.completed) accentCol else Color.White.copy(alpha = 0.18f),
                 RoundedCornerShape(12.dp)
             )
     ) {
@@ -1152,8 +1407,8 @@ private fun RotatingMissionCard(
                     Text(mission.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                     Text("${mission.subtitle} (${minOf(mission.progress, mission.target)}/${mission.target})", color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
                     Text(
-                        text = "+${mission.rewardRp} RP • +${mission.rewardCoins} 🪙 • +${mission.rewardZzc} ⚡ • +${mission.rewardMaterials} 🔩",
-                        color = AmberGold,
+                        text = "+${mission.rewardRp} ${mission.passKind.ptsCode} • +${mission.rewardCoins} 🪙 • +${mission.rewardZzc} ⚡ • +${mission.rewardMaterials} 🔩",
+                        color = accentCol,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1162,15 +1417,19 @@ private fun RotatingMissionCard(
                     if (mission.completed) {
                         Button(
                             onClick = onClaim,
-                            colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
-                            modifier = Modifier.testTag("claim_mission_slot_${mission.slot}")
+                            colors = ButtonDefaults.buttonColors(containerColor = accentCol, contentColor = Color.Black),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("claim_mission_${mission.passKind.code}_${mission.slot}")
                         ) {
                             Text("استلام وتجديد", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     } else {
                         OutlinedButton(
                             onClick = onReroll,
-                            modifier = Modifier.testTag("reroll_mission_slot_${mission.slot}")
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("reroll_mission_${mission.passKind.code}_${mission.slot}")
                         ) {
                             Text("🔄 50🪙", color = Color(0xFF5CE1FF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
@@ -1179,7 +1438,7 @@ private fun RotatingMissionCard(
             }
             LinearProgressIndicator(
                 progress = { mission.fraction },
-                color = if (mission.completed) Color(0xFF42E67C) else TacticalTeal,
+                color = if (mission.completed) Color(0xFF42E67C) else accentCol,
                 trackColor = Color.White.copy(alpha = 0.14f),
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
             )

@@ -236,8 +236,8 @@ class PlayerRepository(
                 "totalMatches" to updatedTotalMatches.coerceAtLeast(0L),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (updatedSuitPity != null && updatedSuitPity.size <= 20) {
-                profileUpdates["suitPity"] = updatedSuitPity
+            if (updatedSuitPity != null && updatedSuitPity.size <= 40) {
+                profileUpdates["suitPity"] = PlayerProfile.compactLongMap(updatedSuitPity)
             }
             batch.update(profileRef, profileUpdates)
             batch.commit().await()

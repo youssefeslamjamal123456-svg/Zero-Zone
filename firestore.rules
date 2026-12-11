@@ -34,7 +34,7 @@ service cloud.firestore {
              (!('xp' in data) || (data.xp is int && data.xp >= 0 && data.xp <= 100000000)) &&
              (!('friendCode' in data) || (data.friendCode is string && data.friendCode.size() >= 3 && data.friendCode.size() <= 16)) &&
              data.materials is int && data.materials >= 0 && data.materials <= 1000000 &&
-             data.ownedSkins is list && data.ownedSkins.size() >= 1 && data.ownedSkins.size() <= 200 &&
+             data.ownedSkins is list && data.ownedSkins.size() >= 1 && data.ownedSkins.size() <= 300 &&
              data.ownedSkins[0] is string &&
              data.equippedChar is string && data.equippedChar.size() >= 1 && data.equippedChar.size() <= 24 &&
              data.equippedWeapon is string && data.equippedWeapon.size() >= 1 && data.equippedWeapon.size() <= 24 &&
@@ -44,9 +44,9 @@ service cloud.firestore {
              data.selectedDifficulty is int && data.selectedDifficulty >= 0 && data.selectedDifficulty <= 2 &&
              data.selectedStartWeapon is int && data.selectedStartWeapon >= 0 && data.selectedStartWeapon <= 48 &&
              data.selectedPerk is int && data.selectedPerk >= 0 && data.selectedPerk <= 1 &&
-             data.suitCoins is map && data.suitCoins.size() <= 20 &&
-             data.suitPity is map && data.suitPity.size() <= 20 &&
-             data.weaponUpgrades is map && data.weaponUpgrades.size() <= 30 &&
+             data.suitCoins is map && data.suitCoins.size() <= 30 &&
+             data.suitPity is map && data.suitPity.size() <= 40 &&
+             data.weaponUpgrades is map && data.weaponUpgrades.size() <= 60 &&
              data.settings is map && data.settings.size() <= 15 &&
              data.hudPositions is map && data.hudPositions.size() <= 20 &&
              data.totalKills is int && data.totalKills >= 0 && data.totalKills <= 10000000 &&

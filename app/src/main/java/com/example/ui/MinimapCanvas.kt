@@ -28,7 +28,8 @@ import kotlin.math.sin
 @Composable
 fun MinimapCanvas(
     snapshot: MinimapSnapshot,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     val sizeDp = if (expanded) 216.dp else 108.dp
@@ -58,7 +59,9 @@ fun MinimapCanvas(
             .size(sizeDp)
             .clip(RoundedCornerShape(8.dp))
             .border(1.5.dp, Color(0xCCFFD15C), RoundedCornerShape(8.dp))
-            .clickable { expanded = !expanded }
+            .clickable {
+                if (onClick != null) onClick() else expanded = !expanded
+            }
             .testTag("hud_minimap")
     ) {
         val w = size.width
