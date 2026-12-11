@@ -408,7 +408,7 @@ private fun ZoneZeroGameHost(
                 onFinishEdit = { viewModel.finishHudEditor() },
                 onSaveHudOffset = { id, x, y, s -> viewModel.saveHudOffset(profile, id, x, y, s) },
                 onScaleAllHudButtons = { scale, defaults -> viewModel.scaleAllHudButtons(profile, scale, defaults) },
-                onMatchFinished = { k, r, w, wep -> viewModel.onMatchFinished(profile, k, r, w, wep) }
+                onMatchFinished = { snap -> viewModel.onMatchFinished(profile, snap) }
             )
         } else {
             LobbyScreen(

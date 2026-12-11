@@ -40,6 +40,9 @@ private class ShaderHandles(
     val uGrade = GLES20.glGetUniformLocation(program, "uGrade")
     val uWindTime = GLES20.glGetUniformLocation(program, "uWindTime")
     val uWindStrength = GLES20.glGetUniformLocation(program, "uWindStrength")
+    val uSunDir = GLES20.glGetUniformLocation(program, "uSunDir")
+    val uSunColor = GLES20.glGetUniformLocation(program, "uSunColor")
+    val uHemiScale = GLES20.glGetUniformLocation(program, "uHemiScale")
     val uTex = GLES20.glGetUniformLocation(program, "uTexture")
 
     var lastEmissive: String = ""
@@ -82,6 +85,8 @@ class GlWorldRenderer(
     private var gunmetalTex = 0
     private var woodTex = 0
     private var suvMetalTex = 0
+    private var brassTex = 0
+    private var cargoTex = 0
     private var rockTex = 0
     private var barkTex = 0
     private var asphaltTex = 0
@@ -206,6 +211,8 @@ class GlWorldRenderer(
         gunmetalTex = TextureFactory.createGunmetalTexture(context)
         woodTex = TextureFactory.createWoodStockTexture(context)
         suvMetalTex = TextureFactory.createSuvMetalTexture(context)
+        brassTex = TextureFactory.createBrassTexture(context)
+        cargoTex = TextureFactory.createCargoFabricTexture(context)
         rockTex = TextureFactory.createRockTexture(context)
         barkTex = TextureFactory.createBarkTexture(context)
         asphaltTex = TextureFactory.createAsphaltTexture(context)
@@ -371,7 +378,10 @@ class GlWorldRenderer(
         fogNear: Float, fogFar: Float,
         camX: Float, camY: Float, camZ: Float,
         timeSec: Float,
-        windStrength: Float
+        windStrength: Float,
+        sunDirX: Float = 0.4519f, sunDirY: Float = 0.8235f, sunDirZ: Float = 0.3615f,
+        sunR: Float = 1.0f, sunG: Float = 0.94f, sunB: Float = 0.84f,
+        hemiScale: Float = 1.0f
     ) {
         activeShader = shader
         shader.resetPerFrameCache()
@@ -382,6 +392,9 @@ class GlWorldRenderer(
         if (shader.uCameraPos >= 0) GLES20.glUniform3f(shader.uCameraPos, camX, camY, camZ)
         if (shader.uWindTime >= 0) GLES20.glUniform1f(shader.uWindTime, timeSec)
         if (shader.uWindStrength >= 0) GLES20.glUniform1f(shader.uWindStrength, windStrength)
+        if (shader.uSunDir >= 0) GLES20.glUniform3f(shader.uSunDir, sunDirX, sunDirY, sunDirZ)
+        if (shader.uSunColor >= 0) GLES20.glUniform3f(shader.uSunColor, sunR, sunG, sunB)
+        if (shader.uHemiScale >= 0) GLES20.glUniform1f(shader.uHemiScale, hemiScale)
         if (shader.uGrade >= 0) applyColorGradeUniform(shader.uGrade)
     }
 
@@ -465,7 +478,16 @@ class GlWorldRenderer(
 
         val mapIdx = renderSnap.mapIndex
         val mapCfg = GameCatalog.MAPS[mapIdx]
-        val skyInt = GameCatalog.parseColorInt(mapCfg.skyHex)
+        val wKind = renderSnap.weatherKind
+        val nvg = renderSnap.nightVisionOn
+        val baseSkyHex = when {
+            nvg -> "#103a1e"
+            wKind == 1 -> "#c96e46" // Sunset gold-orange
+            wKind == 2 -> "#0d1624" // Tactical night
+            wKind == 3 -> "#566370" // Rainy storm
+            else -> mapCfg.skyHex
+        }
+        val skyInt = GameCatalog.parseColorInt(baseSkyHex)
         val sr = Color.red(skyInt) / 255f
         val sg = Color.green(skyInt) / 255f
         val sb = Color.blue(skyInt) / 255f
@@ -488,11 +510,20 @@ class GlWorldRenderer(
         }
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        val fogNear = if (graphicsQuality >= 3) 82f else 62f
-        val fogFar = when (graphicsQuality) {
-            0 -> 160f
-            1 -> 210f
-            2 -> 265f
+        val fogNear = when {
+            nvg -> 95f
+            wKind == 3 -> 36f
+            wKind == 2 -> 42f
+            graphicsQuality >= 3 -> 82f
+            else -> 62f
+        }
+        val fogFar = when {
+            nvg -> 310f
+            wKind == 3 -> 145f
+            wKind == 2 -> 175f
+            graphicsQuality == 0 -> 160f
+            graphicsQuality == 1 -> 210f
+            graphicsQuality == 2 -> 265f
             else -> 335f
         }
 
@@ -519,28 +550,66 @@ class GlWorldRenderer(
             return sideProj <= fwdProj * 1.50f + padRadius + 12f
         }
 
-        // 0. Photorealistic Sky Dome + Volumetric Cloud Drift (no Early-Z needed, depthMask off)
+        // 0. Photorealistic Sky Dome + Volumetric Cloud Drift
         setCullEnabled(false)
         GLES20.glDepthMask(false)
         useShader(skyShader, sr, sg, sb, fogNear, fogFar, renderSnap.camX, renderSnap.camY, renderSnap.camZ, timeSec, 0f)
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, renderSnap.camX, renderSnap.camY - 24f, renderSnap.camZ)
-        val skyTint = when (mapIdx) {
-            1 -> "#fff1dc" // Warm desert sunlight
-            2 -> "#e2f0fa" // Crisp alpine winter sky
+        val skyTint = when {
+            nvg -> "#246e38"
+            wKind == 1 -> "#ffaa78"
+            wKind == 2 -> "#21324d"
+            wKind == 3 -> "#7b8996"
+            mapIdx == 1 -> "#fff1dc"
+            mapIdx == 2 -> "#e2f0fa"
             else -> "#ffffff"
         }
         drawMesh(skyDomeMesh, modelMatrix, skyTint, texId = skyTex, uvOffsetX = (timeSec * 0.0022f) % 1f)
         GLES20.glDepthMask(true)
 
-        // 1. OPAQUE WORLD PASS — ZERO discard => 100% hardware Early-Z acceleration!
-        useShader(opaqueShader, sr, sg, sb, fogNear, fogFar, renderSnap.camX, renderSnap.camY, renderSnap.camZ, timeSec, 0f)
+        val sunDirX: Float; val sunDirY: Float; val sunDirZ: Float
+        val sunR: Float; val sunG: Float; val sunB: Float
+        val hemiScale: Float
+        when {
+            nvg -> {
+                sunDirX = 0.42f; sunDirY = 0.86f; sunDirZ = 0.28f
+                sunR = 0.36f; sunG = 1.15f; sunB = 0.48f
+                hemiScale = 1.22f
+            }
+            wKind == 1 -> {
+                sunDirX = 0.78f; sunDirY = 0.34f; sunDirZ = 0.52f
+                sunR = 1.18f; sunG = 0.66f; sunB = 0.38f
+                hemiScale = 0.86f
+            }
+            wKind == 2 -> {
+                sunDirX = -0.35f; sunDirY = 0.86f; sunDirZ = -0.37f
+                sunR = 0.34f; sunG = 0.46f; sunB = 0.72f
+                hemiScale = 0.46f
+            }
+            wKind == 3 -> {
+                sunDirX = 0.30f; sunDirY = 0.90f; sunDirZ = 0.31f
+                sunR = 0.64f; sunG = 0.70f; sunB = 0.78f
+                hemiScale = 0.78f
+            }
+            else -> {
+                sunDirX = 0.4519f; sunDirY = 0.8235f; sunDirZ = 0.3615f
+                sunR = 1.0f; sunG = 0.94f; sunB = 0.84f
+                hemiScale = 1.0f
+            }
+        }
 
-        // Glowing Sun Disc
+        // 1. OPAQUE WORLD PASS — ZERO discard => 100% hardware Early-Z acceleration!
+        useShader(opaqueShader, sr, sg, sb, fogNear, fogFar, renderSnap.camX, renderSnap.camY, renderSnap.camZ, timeSec, 0f, sunDirX, sunDirY, sunDirZ, sunR, sunG, sunB, hemiScale)
+
+        // Sun / Moon Disc
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, renderSnap.camX + 122f, renderSnap.camY + 218f, renderSnap.camZ + 96f)
+        val celY = if (wKind == 1) 128f else 218f
+        Matrix.translateM(modelMatrix, 0, renderSnap.camX + 122f, renderSnap.camY + celY, renderSnap.camZ + 96f)
         Matrix.scaleM(modelMatrix, 0, 14f, 14f, 14f)
-        drawMesh(sphereMesh, modelMatrix, "#fff8de", emissiveHex = "#ffe39a")
+        val celCol = if (wKind == 2) "#d6e8ff" else if (wKind == 1) "#ff8c42" else "#fff8de"
+        val celEmissive = if (wKind == 2) "#88aacc" else if (wKind == 1) "#ff6611" else "#ffe39a"
+        drawMesh(sphereMesh, modelMatrix, celCol, emissiveHex = celEmissive)
 
         // Chunked 144x144 Heightmap Terrain + Roads (with GL_BACK face culling!)
         setCullEnabled(true)
@@ -712,13 +781,13 @@ class GlWorldRenderer(
             }
         }
 
-        // Vehicles
+        // Vehicles (0=SUV, 1=Motorcycle, 2=Armored Buggy, 3=Speedboat)
         for (ci in 0 until renderSnap.carCount) {
             val car = renderSnap.cars[ci]
             if (!isInView(car.x, car.z, 6f, objDistSq)) continue
             val cy = car.groundY
             val cdSq = (car.x - px) * (car.x - px) + (car.z - pz) * (car.z - pz)
-            val carPitch = if (cdSq < 55f * 55f) {
+            val carPitch = if (cdSq < 55f * 55f && car.vehicleType != 3) {
                 val sinY = sin(car.yaw)
                 val cosY = cos(car.yaw)
                 val hFront = TerrainField.heightAt(car.x + sinY * 1.4f, car.z + cosY * 1.4f, mapIdx)
@@ -729,7 +798,46 @@ class GlWorldRenderer(
             Matrix.translateM(modelMatrix, 0, car.x, cy, car.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
             if (carPitch != 0f) Matrix.rotateM(modelMatrix, 0, carPitch, 1f, 0f, 0f)
-            drawCar(modelMatrix, car.colorHex)
+            if (abs(car.tiltRoll) > 0.005f) {
+                Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.tiltRoll.toDouble()).toFloat(), 0f, 0f, 1f)
+            }
+            val vCol = if (car.destroyed) "#222426" else car.colorHex
+            when (car.vehicleType) {
+                1 -> drawMotorcycle(modelMatrix, vCol)
+                2 -> drawArmoredBuggy(modelMatrix, vCol)
+                3 -> drawSpeedboat(modelMatrix, vCol)
+                else -> drawCar(modelMatrix, vCol)
+            }
+            if (car.nitroActive && !car.destroyed) {
+                val pulse = 0.85f + 0.35f * sin(timeSec * 42f)
+                val offsets = if (car.vehicleType == 1) floatArrayOf(0f) else floatArrayOf(-0.46f, 0.46f)
+                for (ox in offsets) {
+                    drawChamfer(modelMatrix, ox, 0.44f, -2.36f - 0.14f * pulse, 0.15f, 0.15f, 0.52f * pulse, "#38e8ff", emissive = true, customEmissive = "#00c8ff")
+                    drawChamfer(modelMatrix, ox, 0.44f, -2.20f, 0.22f, 0.22f, 0.22f, "#ff8822", emissive = true, customEmissive = "#ff5500")
+                }
+            }
+        }
+
+        // Explosive Red Fuel Barrels
+        for (bi in 0 until renderSnap.barrelCount) {
+            val bar = renderSnap.barrels[bi]
+            if (bar.exploded || !isInView(bar.x, bar.z, 2f, objDistSq)) continue
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, bar.x, bar.y + 0.68f, bar.z)
+            Matrix.scaleM(modelMatrix, 0, 0.88f, 1.36f, 0.88f)
+            drawMesh(smoothCylMesh, modelMatrix, "#cc2418", texId = containerTex, specular = 0.48f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, bar.x, bar.y + 0.72f, bar.z)
+            Matrix.scaleM(modelMatrix, 0, 0.92f, 0.22f, 0.92f)
+            drawMesh(smoothCylMesh, modelMatrix, "#ffb81c", emissiveHex = "#442200")
+        }
+
+        // Patrolling Military Helicopter
+        if (renderSnap.hasHeli) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, renderSnap.heliX, renderSnap.heliY, renderSnap.heliZ)
+            Matrix.rotateM(modelMatrix, 0, Math.toDegrees(renderSnap.heliAngle.toDouble()).toFloat() + 180f, 0f, 1f, 0f)
+            drawHelicopter(modelMatrix, timeSec)
         }
 
         // Supply Drop & Field Vending Machines
@@ -779,10 +887,10 @@ class GlWorldRenderer(
                 l.kind == -3 -> drawSupplyDrop(modelMatrix, withParachute = false, timeSec = timeSec)
                 l.kind == -4 -> {
                     Matrix.rotateM(modelMatrix, 0, timeSec * 90f, 0f, 1f, 0f)
-                    drawChamfer(modelMatrix, -0.10f, 0.14f, 0f, 0.22f, 0.18f, 0.22f, "#f5c238", emissive = true, specular = 0.9f)
+                    drawChamfer(modelMatrix, -0.10f, 0.14f, 0f, 0.22f, 0.18f, 0.22f, "#ffe082", emissive = true, texId = brassTex, specular = 0.9f)
                     if (ldSq < 36f * 36f) {
-                        drawChamfer(modelMatrix, 0.10f, 0.10f, 0.08f, 0.20f, 0.12f, 0.20f, "#ffd859", emissive = true, specular = 0.9f)
-                        drawChamfer(modelMatrix, 0.0f, 0.26f, -0.04f, 0.20f, 0.08f, 0.20f, "#ffe885", emissive = true, specular = 0.9f)
+                        drawChamfer(modelMatrix, 0.10f, 0.10f, 0.08f, 0.20f, 0.12f, 0.20f, "#ffe89a", emissive = true, texId = brassTex, specular = 0.9f)
+                        drawChamfer(modelMatrix, 0.0f, 0.26f, -0.04f, 0.20f, 0.08f, 0.20f, "#fff0a8", emissive = true, texId = brassTex, specular = 0.9f)
                     }
                 }
                 l.kind == -5 -> drawDeathCrate(modelMatrix, timeSec)
@@ -819,9 +927,16 @@ class GlWorldRenderer(
                     Matrix.scaleM(modelMatrix, 0, 0.20f, 0.34f, 0.20f)
                     drawMesh(smoothCylMesh, modelMatrix, "#9aa6ae", texId = gunmetalTex, specular = 0.4f)
                 }
+                l.kind == -13 -> {
+                    val tCol = if (l.storedWeaponId == 1) "#c2ecff" else "#ff6618"
+                    val tEm = if (l.storedWeaponId == 1) "#3377aa" else "#aa2200"
+                    Matrix.translateM(modelMatrix, 0, 0f, 0.18f, 0f)
+                    Matrix.scaleM(modelMatrix, 0, 0.18f, 0.34f, 0.18f)
+                    drawMesh(smoothCylMesh, modelMatrix, tCol, emissiveHex = tEm, specular = 0.5f)
+                }
                 else -> {
                     drawChamfer(modelMatrix, 0f, 0.16f, 0f, 0.65f, 0.32f, 0.42f, "#544028", texId = woodTex)
-                    drawChamfer(modelMatrix, 0f, 0.34f, 0f, 0.45f, 0.05f, 0.26f, "#e8c030", specular = 0.7f)
+                    drawChamfer(modelMatrix, 0f, 0.34f, 0f, 0.45f, 0.05f, 0.26f, "#ffe296", texId = brassTex, specular = 0.75f)
                 }
             }
         }
@@ -847,6 +962,17 @@ class GlWorldRenderer(
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, px, renderSnap.py, pz)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(renderSnap.pyaw.toDouble()).toFloat(), 0f, 1f, 0f)
+            if (renderSnap.pEmoteId >= 0) {
+                val ep = renderSnap.pEmoteProgress
+                when (renderSnap.pEmoteId) {
+                    1 -> Matrix.translateM(modelMatrix, 0, 0f, abs(sin(ep * 12.56f)) * 0.45f, 0f)
+                    2 -> Matrix.rotateM(modelMatrix, 0, ep * 720f, 0f, 1f, 0f)
+                    else -> Matrix.rotateM(modelMatrix, 0, sin(ep * 18.8f) * 14f, 0f, 0f, 1f)
+                }
+            }
+            if (renderSnap.pSliding) {
+                Matrix.rotateM(modelMatrix, 0, -34f, 1f, 0f, 0f)
+            }
             drawCharacter(
                 baseMatrix = modelMatrix,
                 colorA = renderSnap.pColorA,
@@ -859,7 +985,7 @@ class GlWorldRenderer(
                 leanAmount = renderSnap.pLeanAmount,
                 reloading = renderSnap.pReloading,
                 airborne = !renderSnap.pFreefalling && (renderSnap.py - pGround) > 0.22f,
-                crouching = renderSnap.pCrouching,
+                crouching = renderSnap.pCrouching || renderSnap.pKnocked,
                 prone = renderSnap.pProne,
                 aiming = renderSnap.pAiming,
                 kick = renderSnap.pKick,
@@ -872,7 +998,12 @@ class GlWorldRenderer(
                 hitFlinch = renderSnap.pHitFlinch,
                 helmetLevel = renderSnap.pHelmetLevel,
                 vestLevel = renderSnap.pVestLevel,
-                backpackLevel = renderSnap.pBackpackLevel
+                backpackLevel = renderSnap.pBackpackLevel,
+                hasSuppressor = renderSnap.pHasSuppressor,
+                hasExtendedMag = renderSnap.pHasExtendedMag,
+                hasForegrip = renderSnap.pHasForegrip,
+                equippedScope = renderSnap.pEquippedScope,
+                emoteId = renderSnap.pEmoteId
             )
         } else if (isF1View && !renderSnap.pInPlane && !renderSnap.pFreefalling && !renderSnap.pDead && !(renderSnap.pAiming && (renderSnap.pEquippedScope >= 2 || spec.scopeType == "s"))) {
             drawFirstPersonViewmodel(
@@ -888,7 +1019,7 @@ class GlWorldRenderer(
             )
         }
 
-        // Bots
+        // Bots, Squad Allies, Zombies, Mutants & Training Target Dummies
         for (bi in 0 until renderSnap.botCount) {
             val b = renderSnap.bots[bi]
             if (!isInView(b.x, b.z, 3f, objDistSq)) continue
@@ -897,31 +1028,35 @@ class GlWorldRenderer(
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-            drawCharacter(
-                baseMatrix = modelMatrix,
-                colorA = b.colorA,
-                colorB = b.colorB,
-                decorations = "",
-                weaponId = b.weaponId,
-                weaponSkin = null,
-                walkPhase = if (b.freefalling) 0f else b.walkPhase,
-                moveSpeed = if (b.freefalling) 0f else b.moveSpeed,
-                leanAmount = 0f,
-                reloading = b.reloading,
-                airborne = !b.freefalling && (b.y - bGround) > 0.25f,
-                crouching = b.crouching,
-                prone = false,
-                aiming = false,
-                kick = b.kick,
-                muzzleFlash = b.muzzleFlash,
-                parachute = b.freefalling,
-                altitude = b.y - bGround,
-                timeSec = timeSec,
-                isLobby = false,
-                landingDip = b.landingDip,
-                hitFlinch = b.hitFlinch,
-                simplified = bdSq > 22f * 22f
-            )
+            when (b.botKind) {
+                3 -> drawTargetDummy(modelMatrix, b.hpRatio)
+                1, 2 -> drawZombieCharacter(modelMatrix, b, isBoss = b.botKind == 2, timeSec = timeSec)
+                else -> drawCharacter(
+                    baseMatrix = modelMatrix,
+                    colorA = b.colorA,
+                    colorB = b.colorB,
+                    decorations = "",
+                    weaponId = b.weaponId,
+                    weaponSkin = null,
+                    walkPhase = if (b.freefalling) 0f else b.walkPhase,
+                    moveSpeed = if (b.freefalling) 0f else b.moveSpeed,
+                    leanAmount = 0f,
+                    reloading = b.reloading,
+                    airborne = !b.freefalling && (b.y - bGround) > 0.25f,
+                    crouching = b.crouching || b.knocked,
+                    prone = false,
+                    aiming = false,
+                    kick = b.kick,
+                    muzzleFlash = b.muzzleFlash,
+                    parachute = b.freefalling,
+                    altitude = b.y - bGround,
+                    timeSec = timeSec,
+                    isLobby = false,
+                    landingDip = b.landingDip,
+                    hitFlinch = b.hitFlinch,
+                    simplified = bdSq > 22f * 22f
+                )
+            }
         }
 
         // Remote Players
@@ -961,7 +1096,7 @@ class GlWorldRenderer(
             )
         }
 
-        // Bullets, Shell Casings, Grenades
+        // Bullets, Rockets, Flares, Shell Casings, Grenades
         for (bi in 0 until renderSnap.bulletCount) {
             val b = renderSnap.bullets[bi]
             val horiz = hypot(b.vx, b.vz).coerceAtLeast(0.01f)
@@ -970,15 +1105,26 @@ class GlWorldRenderer(
             Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
             Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
-            Matrix.scaleM(modelMatrix, 0, 0.082f, 0.082f, 2.35f)
-            drawMesh(boxMesh, modelMatrix, "#ffda55", emissiveHex = "#ff8811")
-
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
-            Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-            Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
-            Matrix.scaleM(modelMatrix, 0, 0.040f, 0.040f, 1.45f)
-            drawMesh(boxMesh, modelMatrix, "#ffffff", emissiveHex = "#fff8c4")
+            when {
+                b.isFlare -> {
+                    Matrix.scaleM(modelMatrix, 0, 0.24f, 0.24f, 0.24f)
+                    drawMesh(sphereMesh, modelMatrix, "#ff2a6d", emissiveHex = "#ff1144")
+                }
+                b.isExplosive -> {
+                    Matrix.scaleM(modelMatrix, 0, 0.16f, 0.16f, 0.95f)
+                    drawMesh(boxMesh, modelMatrix, "#354434", emissiveHex = "#ff7711")
+                }
+                else -> {
+                    Matrix.scaleM(modelMatrix, 0, 0.082f, 0.082f, 2.35f)
+                    drawMesh(boxMesh, modelMatrix, "#ffda55", emissiveHex = "#ff8811")
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, b.x, b.y, b.z)
+                    Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+                    Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+                    Matrix.scaleM(modelMatrix, 0, 0.040f, 0.040f, 1.45f)
+                    drawMesh(boxMesh, modelMatrix, "#ffffff", emissiveHex = "#fff8c4")
+                }
+            }
         }
         for (pi in 0 until renderSnap.particleCount) {
             val p = renderSnap.particles[pi]
@@ -987,15 +1133,16 @@ class GlWorldRenderer(
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
             Matrix.rotateM(modelMatrix, 0, p.age * 880f, 0.7f, 1f, 0.4f)
-            Matrix.scaleM(modelMatrix, 0, 0.026f, 0.026f, 0.082f)
-            drawMesh(boxMesh, modelMatrix, p.colorHex, specular = 0.85f)
+            Matrix.scaleM(modelMatrix, 0, 0.030f, 0.030f, 0.088f)
+            drawMesh(smoothCylMesh, modelMatrix, "#ffebb0", texId = brassTex, specular = 0.92f)
         }
         for (gi in 0 until renderSnap.grenadeCount) {
             val g = renderSnap.grenades[gi]
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, g.x, 0.35f + abs(sin(g.timer * 5f)) * 1.1f, g.z)
-            Matrix.scaleM(modelMatrix, 0, 0.18f, 0.22f, 0.18f)
-            drawMesh(sphereMesh, modelMatrix, g.colorHex)
+            Matrix.scaleM(modelMatrix, 0, 0.18f, 0.24f, 0.18f)
+            val em = if (g.kind == 2) "#ff4400" else if (g.kind == 3) "#88ddff" else "#000000"
+            drawMesh(sphereMesh, modelMatrix, g.colorHex, emissiveHex = em)
         }
 
         // 2. ALPHA-CUTOUT FOLIAGE PASS (only grass & shrubs pay alpha discard cost!)
@@ -1012,7 +1159,7 @@ class GlWorldRenderer(
             else -> 86f * 86f
         }
         val grassTex = grassTuftTextures[mapIdx]
-        useShader(alphaShader, sr, sg, sb, fogNear, fogFar, renderSnap.camX, renderSnap.camY, renderSnap.camZ, timeSec, 0.16f)
+        useShader(alphaShader, sr, sg, sb, fogNear, fogFar, renderSnap.camX, renderSnap.camY, renderSnap.camZ, timeSec, 0.16f, sunDirX, sunDirY, sunDirZ, sunR, sunG, sunB, hemiScale)
         Matrix.setIdentityM(modelMatrix, 0)
         for (ci in 0 until 36) {
             val cm = grassChunkMeshes[ci] ?: continue
@@ -1033,8 +1180,8 @@ class GlWorldRenderer(
             drawMesh(grassMesh, modelMatrix, o.colorHex, texId = grassTex)
         }
 
-        // 3. TRANSLUCENT PASS (Water Lake, Contact Shadows, Smoke, Explosions, Loot Rings, Blue Zone)
-        useShader(opaqueShader, sr, sg, sb, fogNear, fogFar, renderSnap.camX, renderSnap.camY, renderSnap.camZ, timeSec, 0f)
+        // 3. TRANSLUCENT PASS (Water Lake, Contact Shadows, Smoke, Explosions, Loot Rings, Rain, Searchlight, Blue Zone)
+        useShader(opaqueShader, sr, sg, sb, fogNear, fogFar, renderSnap.camX, renderSnap.camY, renderSnap.camZ, timeSec, 0f, sunDirX, sunDirY, sunDirZ, sunR, sunG, sunB, hemiScale)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
@@ -1069,6 +1216,13 @@ class GlWorldRenderer(
                     val bGround = TerrainField.heightAt(b.x, b.z, mapIdx)
                     if (b.y - bGround < 12f) drawShadowDisc(b.x, b.z, b.y, bGround, 0.9f)
                 }
+                if (b.isAlly) {
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, b.x, b.y + 0.05f, b.z)
+                    Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+                    Matrix.scaleM(modelMatrix, 0, 1.15f, 1.15f, 1f)
+                    drawMesh(ringMesh, modelMatrix, if (b.knocked) "#ffaa00" else "#1ee8ff", emissiveHex = "#0088aa", alpha = 0.78f)
+                }
             }
         }
         for (ri in 0 until renderSnap.remoteCount) {
@@ -1091,9 +1245,18 @@ class GlWorldRenderer(
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, car.x, car.groundY + 0.03f, car.z)
                 Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-                Matrix.scaleM(modelMatrix, 0, 2.4f, 1f, 4.2f)
+                Matrix.scaleM(modelMatrix, 0, if (car.vehicleType == 1) 1.2f else 2.4f, 1f, if (car.vehicleType == 1) 2.5f else 4.2f)
                 drawMesh(shadowDiscMesh, modelMatrix, "#000000", alpha = 0.42f)
             }
+        }
+
+        // Kinetic Shield Aura Bubble
+        if (renderSnap.kineticShieldActive && !renderSnap.pDead) {
+            val shScale = 1.65f + 0.08f * sin(timeSec * 6f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, px, renderSnap.py + 0.95f, pz)
+            Matrix.scaleM(modelMatrix, 0, shScale, shScale * 1.15f, shScale)
+            drawMesh(sphereMesh, modelMatrix, "#38d8ff", alpha = 0.24f, emissiveHex = "#1199dd")
         }
 
         if (renderSnap.hasSupplyDrop && !renderSnap.dropOpened && (renderSnap.dropLanded || renderSnap.dropY < 82f)) {
@@ -1104,24 +1267,62 @@ class GlWorldRenderer(
             drawMesh(smoothCylMesh, modelMatrix, "#ff3322", alpha = 0.38f, emissiveHex = "#cc2211")
         }
 
-        // Tactical Grenade Blast / Smoke Warning Rings on Ground
+        // Sky Flare Beacon
+        if (renderSnap.hasFlareSky) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, renderSnap.flareX, renderSnap.flareY, renderSnap.flareZ)
+            Matrix.scaleM(modelMatrix, 0, 1.3f, 1.3f, 1.3f)
+            drawMesh(sphereMesh, modelMatrix, "#ff2255", alpha = 0.85f, emissiveHex = "#ff4488")
+        }
+
+        // Tactical Ping Marker Beam
+        if (renderSnap.hasPin) {
+            val pPulse = 0.9f + 0.2f * sin(timeSec * 5f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, renderSnap.pinX, renderSnap.pinY + 12f, renderSnap.pinZ)
+            Matrix.scaleM(modelMatrix, 0, 0.24f * pPulse, 24f, 0.24f * pPulse)
+            drawMesh(smoothCylMesh, modelMatrix, "#ffd43b", alpha = 0.55f, emissiveHex = "#ffaa00")
+        }
+
+        // Tactical Grenade Blast / Smoke / Molotov / Flash Warning Rings on Ground
         for (gi in 0 until renderSnap.grenadeCount) {
             val g = renderSnap.grenades[gi]
             if (abs(g.x - px) > 45f || abs(g.z - pz) > 45f) continue
             val gGround = TerrainField.heightAt(g.x, g.z, mapIdx)
-            val isSmoke = g.colorHex == "#8b9aa3"
             val pulse = 1.45f + 0.48f * abs(sin(timeSec * 10f))
+            val rCol = when (g.kind) {
+                1 -> "#9fd6f0"
+                2 -> "#ff8822"
+                3 -> "#b8f4ff"
+                else -> "#ff3322"
+            }
+            val rEm = when (g.kind) {
+                1 -> "#5599bb"
+                2 -> "#dd5500"
+                3 -> "#44bbff"
+                else -> "#dd2211"
+            }
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, g.x, gGround + 0.07f, g.z)
             Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
             Matrix.scaleM(modelMatrix, 0, pulse, pulse, 1f)
-            drawMesh(
-                ringMesh,
-                modelMatrix,
-                if (isSmoke) "#9fd6f0" else "#ff3322",
-                alpha = 0.68f,
-                emissiveHex = if (isSmoke) "#5599bb" else "#dd2211"
-            )
+            drawMesh(ringMesh, modelMatrix, rCol, alpha = 0.68f, emissiveHex = rEm)
+        }
+
+        // Molotov Fire Pools
+        for (fi in 0 until renderSnap.firePoolCount) {
+            val fp = renderSnap.firePools[fi]
+            val fade = (fp.timer / 2.0f).coerceIn(0.25f, 1f)
+            val flicker = 3.2f + 0.45f * sin(timeSec * 14f + fp.x)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, fp.x, fp.y + 0.06f, fp.z)
+            Matrix.scaleM(modelMatrix, 0, flicker, 1f, flicker)
+            drawMesh(shadowDiscMesh, modelMatrix, "#ff5500", alpha = 0.55f * fade, emissiveHex = "#ff4400")
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, fp.x, fp.y + 0.14f, fp.z)
+            Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, flicker * 0.85f, flicker * 0.85f, 1f)
+            drawMesh(ringMesh, modelMatrix, "#ffaa22", alpha = 0.72f * fade, emissiveHex = "#ff6600")
         }
 
         for (ei in 0 until renderSnap.explosionCount) {
@@ -1165,7 +1366,7 @@ class GlWorldRenderer(
                     Matrix.scaleM(modelMatrix, 0, s, s, s)
                     drawMesh(sphereMesh, modelMatrix, p.colorHex, alpha = fade * 0.85f)
                 }
-                2 -> {
+                2, 4 -> {
                     val s = p.size * (1f - t * 0.45f)
                     Matrix.setIdentityM(modelMatrix, 0)
                     Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
@@ -1226,13 +1427,51 @@ class GlWorldRenderer(
                     Matrix.scaleM(modelMatrix, 0, p, p, 1f)
                     drawMesh(ringMesh, modelMatrix, "#4cff88", alpha = 0.72f, emissiveHex = "#11aa44")
                 }
-                l.kind in -12..-6 -> {
+                l.kind in -13..-6 -> {
                     Matrix.setIdentityM(modelMatrix, 0)
                     Matrix.translateM(modelMatrix, 0, l.x, ly + 0.05f, l.z)
                     Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
                     Matrix.scaleM(modelMatrix, 0, 0.72f, 0.72f, 1f)
                     drawMesh(ringMesh, modelMatrix, "#40d4ff", alpha = 0.58f, emissiveHex = "#116688")
                 }
+            }
+        }
+
+        // Red Zone Danger Boundary
+        if (renderSnap.redZoneActive) {
+            val rzG = TerrainField.heightAt(renderSnap.redZoneX, renderSnap.redZoneZ, mapIdx)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, renderSnap.redZoneX, rzG + 0.15f, renderSnap.redZoneZ)
+            Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, renderSnap.redZoneR, renderSnap.redZoneR, 1f)
+            drawMesh(ringMesh, modelMatrix, "#ff2222", alpha = 0.45f, emissiveHex = "#cc1111")
+        }
+
+        // Sweeping Helicopter Searchlight Cone
+        if (renderSnap.hasHeli) {
+            val sweepRot = sin(timeSec * 1.4f) * 18f
+            val beamAlpha = if (wKind == 2) 0.24f else 0.12f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, renderSnap.heliX, renderSnap.heliY - 11f, renderSnap.heliZ)
+            Matrix.rotateM(modelMatrix, 0, sweepRot, 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, 5.2f, 22f, 5.2f)
+            drawMesh(smoothCylMesh, modelMatrix, "#fff4c2", alpha = beamAlpha, emissiveHex = "#ffe89a")
+        }
+
+        // 3D Storm Rain Streaks
+        if (wKind == 3 && !nvg && !renderSnap.pInPlane) {
+            val baseY = renderSnap.py
+            for (ri in 0 until 26) {
+                val h1 = ((ri * 73 + 19) % 100) / 100f
+                val h2 = ((ri * 137 + 43) % 100) / 100f
+                val rx = px + (h1 - 0.5f) * 28f
+                val rz = pz + (h2 - 0.5f) * 28f
+                val ry = baseY + 12f - ((timeSec * 22f + ri * 1.7f) % 16f)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, rx, ry, rz)
+                Matrix.rotateM(modelMatrix, 0, 7f, 0f, 0f, 1f)
+                Matrix.scaleM(modelMatrix, 0, 0.025f, 1.35f, 0.025f)
+                drawMesh(boxMesh, modelMatrix, "#cce2f8", alpha = 0.42f, emissiveHex = "#789cc2")
             }
         }
 
@@ -1318,6 +1557,87 @@ class GlWorldRenderer(
         }
     }
 
+    private fun drawMotorcycle(base: FloatArray, colorHex: String) {
+        drawChamfer(base, 0f, 0.62f, 0.0f, 0.44f, 0.42f, 1.42f, colorHex, texId = suvMetalTex, specular = 0.65f)
+        drawChamfer(base, 0f, 0.78f, -0.35f, 0.36f, 0.16f, 0.72f, "#1d1f22", texId = fabricTex)
+        drawChamferRot(base, 0f, 0.96f, 0.68f, 0.40f, 0.38f, 0.10f, "#5496be", -38f, 0f, specular = 0.88f)
+        drawChamfer(base, 0f, 0.72f, 0.94f, 0.28f, 0.18f, 0.12f, "#fff3cc", emissive = true)
+        drawChamfer(base, 0f, 0.64f, -0.96f, 0.22f, 0.14f, 0.10f, "#ff2222", emissive = true)
+        drawChamfer(base, 0f, 1.04f, 0.56f, 0.94f, 0.07f, 0.08f, "#222528", texId = gunmetalTex)
+        drawWheel(base, 0f, 0.36f, 0.94f)
+        drawWheel(base, 0f, 0.36f, -0.92f)
+    }
+
+    private fun drawArmoredBuggy(base: FloatArray, colorHex: String) {
+        drawChamfer(base, 0f, 0.62f, 0f, 2.02f, 0.52f, 3.65f, colorHex, texId = containerTex, specular = 0.38f)
+        drawChamfer(base, 0f, 1.18f, -0.15f, 1.64f, 0.58f, 1.95f, "#2a3028", texId = containerTex, specular = 0.42f)
+        drawChamfer(base, 0f, 1.52f, -0.15f, 1.52f, 0.12f, 1.72f, "#384232", texId = suvMetalTex)
+        drawCylX(base, 0f, 1.72f, 0.12f, 0.14f, 1.45f, "#1c1f22")
+        drawChamfer(base, 0f, 0.64f, 1.94f, 1.88f, 0.34f, 0.22f, "#1b1d1f", texId = gunmetalTex)
+        drawChamfer(base, -0.68f, 0.72f, 2.04f, 0.24f, 0.16f, 0.06f, "#ffe89a", emissive = true)
+        drawChamfer(base, 0.68f, 0.72f, 2.04f, 0.24f, 0.16f, 0.06f, "#ffe89a", emissive = true)
+        val wheels = arrayOf(-1.08f to 1.34f, 1.08f to 1.34f, -1.08f to -1.34f, 1.08f to -1.34f)
+        for ((wx, wz) in wheels) drawWheel(base, wx, 0.40f, wz)
+    }
+
+    private fun drawSpeedboat(base: FloatArray, colorHex: String) {
+        drawChamfer(base, 0f, 0.44f, -0.25f, 2.15f, 0.64f, 4.25f, colorHex, texId = suvMetalTex, specular = 0.62f)
+        drawChamfer(base, 0f, 0.48f, 2.15f, 1.25f, 0.52f, 1.15f, colorHex, texId = suvMetalTex, specular = 0.62f)
+        drawChamfer(base, 0f, 0.86f, 0.65f, 1.72f, 0.36f, 0.95f, "#70b4d8", specular = 0.90f)
+        drawChamfer(base, -0.64f, 0.72f, -0.75f, 0.46f, 0.32f, 0.88f, "#e2e6ea", texId = fabricTex)
+        drawChamfer(base, 0.64f, 0.72f, -0.75f, 0.46f, 0.32f, 0.88f, "#e2e6ea", texId = fabricTex)
+        drawChamfer(base, 0f, 0.56f, -2.55f, 0.42f, 0.66f, 0.52f, "#1e2024", texId = gunmetalTex)
+    }
+
+    private fun drawHelicopter(base: FloatArray, timeSec: Float) {
+        drawChamfer(base, 0f, 0f, 0f, 1.85f, 1.65f, 4.8f, "#2d382c", texId = containerTex, specular = 0.42f)
+        drawChamfer(base, 0f, 0.12f, 2.55f, 1.48f, 1.15f, 1.45f, "#5482a0", specular = 0.88f)
+        drawChamfer(base, 0f, 0.28f, -4.6f, 0.42f, 0.46f, 4.8f, "#2d382c", texId = containerTex)
+        drawChamfer(base, 0f, 0.88f, -6.9f, 0.18f, 1.25f, 0.85f, "#3b4639", texId = suvMetalTex)
+        drawChamfer(base, -1.65f, -0.15f, 0.25f, 1.55f, 0.16f, 0.65f, "#1e2320", texId = gunmetalTex)
+        drawChamfer(base, 1.65f, -0.15f, 0.25f, 1.55f, 0.16f, 0.65f, "#1e2320", texId = gunmetalTex)
+        drawChamfer(base, -1.1f, -1.15f, 0f, 0.14f, 0.14f, 3.8f, "#222426")
+        drawChamfer(base, 1.1f, -1.15f, 0f, 0.14f, 0.14f, 3.8f, "#222426")
+        val spin = (timeSec * 1450f) % 360f
+        drawCylAxisX(base, 0f, 1.12f, 0.1f, 0.42f, 0.65f, "#181a1c")
+        drawBoxRot(base, 0f, 1.38f, 0.1f, 9.6f, 0.08f, 0.34f, "#141618", 0f, spin)
+        drawBoxRot(base, 0f, 1.38f, 0.1f, 0.34f, 0.08f, 9.6f, "#141618", 0f, spin)
+        drawBox(base, 0f, 0.95f, 2.95f, 0.24f, 0.24f, 0.24f, "#ff3322", emissive = true)
+    }
+
+    private fun drawTargetDummy(base: FloatArray, hpRatio: Float) {
+        drawChamfer(base, 0f, 0.52f, 0f, 0.18f, 1.05f, 0.18f, "#383c40", texId = gunmetalTex)
+        drawChamfer(base, 0f, 0.06f, 0f, 0.82f, 0.12f, 0.56f, "#222528", texId = gunmetalTex)
+        val col = if (hpRatio < 0.45f) "#ff5522" else "#ff8811"
+        drawChamfer(base, 0f, 1.32f, 0f, 0.72f, 0.84f, 0.14f, col, emissive = true, specular = 0.35f)
+        drawChamfer(base, 0f, 1.32f, 0.08f, 0.36f, 0.42f, 0.04f, "#ffffff", emissive = true)
+        drawChamfer(base, 0f, 1.92f, 0f, 0.32f, 0.34f, 0.14f, "#ffd84d", emissive = true)
+    }
+
+    private fun drawZombieCharacter(base: FloatArray, b: BotRenderData, isBoss: Boolean, timeSec: Float) {
+        val sc = if (isBoss) 1.48f else 1.0f
+        Matrix.setIdentityM(tmpLocal, 0)
+        Matrix.scaleM(tmpLocal, 0, sc, sc, sc)
+        Matrix.multiplyMM(tmpPelvLocal, 0, base, 0, tmpLocal, 0)
+        val zMat = tmpPelvLocal
+        val bob = abs(sin(b.walkPhase)) * 0.05f
+        val skinCol = if (isBoss) "#4c1c24" else b.colorA
+        val clothCol = if (isBoss) "#201418" else b.colorB
+        val eyeCol = if (isBoss) "#ff2233" else "#55ff44"
+        drawChamfer(zMat, 0f, 1.08f + bob, 0f, 0.48f, 0.66f, 0.32f, clothCol, texId = fabricTex)
+        drawChamfer(zMat, -0.13f, 0.42f, sin(b.walkPhase) * 0.18f, 0.18f, 0.76f, 0.18f, clothCol, texId = fabricTex)
+        drawChamfer(zMat, 0.13f, 0.42f, -sin(b.walkPhase) * 0.18f, 0.18f, 0.76f, 0.18f, clothCol, texId = fabricTex)
+        drawChamferRot(zMat, -0.32f, 1.25f + bob, 0.36f, 0.14f, 0.14f, 0.72f, skinCol, -12f, 0f)
+        drawChamferRot(zMat, 0.32f, 1.25f + bob, 0.36f, 0.14f, 0.14f, 0.72f, skinCol, -12f, 0f)
+        drawChamfer(zMat, 0f, 1.62f + bob, 0.04f, 0.28f, 0.30f, 0.28f, skinCol, texId = skinTex)
+        drawBox(zMat, -0.065f, 1.65f + bob, 0.19f, 0.055f, 0.045f, 0.03f, eyeCol, emissive = true)
+        drawBox(zMat, 0.065f, 1.65f + bob, 0.19f, 0.055f, 0.045f, 0.03f, eyeCol, emissive = true)
+        if (isBoss) {
+            val pulse = 0.9f + 0.2f * sin(timeSec * 6f)
+            drawBox(zMat, 0f, 1.15f + bob, 0.17f, 0.18f * pulse, 0.18f * pulse, 0.04f, "#ff3311", emissive = true)
+        }
+    }
+
     private fun drawWheel(parent: FloatArray, x: Float, y: Float, z: Float) {
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, x, y, z)
@@ -1359,8 +1679,8 @@ class GlWorldRenderer(
     private fun drawDeathCrate(base: FloatArray, timeSec: Float) {
         drawChamfer(base, 0f, 0.25f, 0f, 0.92f, 0.46f, 0.64f, "#a8825a", texId = woodTex, specular = 0.22f)
         drawChamfer(base, 0f, 0.50f, 0f, 0.98f, 0.11f, 0.70f, "#435238", texId = suvMetalTex, specular = 0.35f)
-        drawChamfer(base, -0.28f, 0.48f, 0.35f, 0.12f, 0.14f, 0.04f, "#e2b842", specular = 0.8f)
-        drawChamfer(base, 0.28f, 0.48f, 0.35f, 0.12f, 0.14f, 0.04f, "#e2b842", specular = 0.8f)
+        drawChamfer(base, -0.28f, 0.48f, 0.35f, 0.12f, 0.14f, 0.04f, "#ffe090", texId = brassTex, specular = 0.85f)
+        drawChamfer(base, 0.28f, 0.48f, 0.35f, 0.12f, 0.14f, 0.04f, "#ffe090", texId = brassTex, specular = 0.85f)
         val glowPulse = if (sin(timeSec * 5f) > 0f) "#52ff8a" else "#2acc64"
         drawChamfer(base, 0f, 0.57f, 0f, 0.26f, 0.05f, 0.26f, glowPulse, emissive = true)
     }
@@ -1442,6 +1762,10 @@ class GlWorldRenderer(
         if (reloading) {
             Matrix.rotateM(vm, 0, -24f, 1f, 0f, 0f)
             Matrix.rotateM(vm, 0, 18f, 0f, 1f, 0f)
+        } else if (snap.pInspectProgress > 0.001f) {
+            val insp = sin(snap.pInspectProgress * 3.1416f)
+            Matrix.rotateM(vm, 0, -34f * insp, 0f, 1f, 0f)
+            Matrix.rotateM(vm, 0, 22f * insp, 0f, 0f, 1f)
         } else {
             if (cantMix > 0.01f) {
                 Matrix.rotateM(vm, 0, -28f * cantMix, 0f, 1f, 0f)
@@ -1465,7 +1789,14 @@ class GlWorldRenderer(
         Matrix.rotateM(tmpLocal, 0, -18f, 0f, 0f, 1f)
         Matrix.multiplyMM(childMatrix, 0, vm, 0, tmpLocal, 0)
         drawMesh(armForeMesh, childMatrix, "#ffffff", texId = skinTex, specular = 0.16f)
-        drawDetailedGunAtLocal(vm, weaponId, weaponSkin, kick, timeSec, muzzleFlash)
+        drawDetailedGunAtLocal(
+            vm, weaponId, weaponSkin, kick, timeSec, muzzleFlash,
+            hasSuppressor = snap.pHasSuppressor,
+            hasExtendedMag = snap.pHasExtendedMag,
+            hasForegrip = snap.pHasForegrip,
+            equippedScope = snap.pEquippedScope,
+            laserActive = aiming && (snap.pHasForegrip || snap.pHoldBreathActive)
+        )
     }
 
     private fun drawCharacter(
@@ -1494,7 +1825,12 @@ class GlWorldRenderer(
         helmetLevel: Int = 2,
         vestLevel: Int = 2,
         backpackLevel: Int = 2,
-        simplified: Boolean = false
+        simplified: Boolean = false,
+        hasSuppressor: Boolean = false,
+        hasExtendedMag: Boolean = false,
+        hasForegrip: Boolean = false,
+        equippedScope: Int = 0,
+        emoteId: Int = -1
     ) {
         val strideFactor = (moveSpeed / 5.5f).coerceIn(0f, 1f)
         val breath = sin(timeSec * 2.3f)
@@ -1543,9 +1879,9 @@ class GlWorldRenderer(
         Matrix.multiplyMM(childMatrix, 0, pelvisMat, 0, tmpPelvLocal, 0)
         drawMesh(smoothCylMesh, childMatrix, colorB, texId = fabricTex)
         if (!simplified) {
-            drawBox(pelvisMat, 0f, 0.09f, 0f, 0.37f, 0.055f, 0.245f, "#1e201d")
-            drawBox(pelvisMat, 0f, 0.09f, 0.128f, 0.075f, 0.065f, 0.02f, "#b89640", specular = 0.75f)
-            drawBox(pelvisMat, 0.195f, -0.06f, 0.02f, 0.065f, 0.14f, 0.11f, "#232622")
+            drawBox(pelvisMat, 0f, 0.09f, 0f, 0.37f, 0.055f, 0.245f, "#52555a", texId = cargoTex)
+            drawBox(pelvisMat, 0f, 0.09f, 0.128f, 0.075f, 0.065f, 0.02f, "#ffe090", texId = brassTex, specular = 0.82f)
+            drawBox(pelvisMat, 0.195f, -0.06f, 0.02f, 0.065f, 0.14f, 0.11f, "#54585c", texId = cargoTex)
         }
 
         val hipTilt = when {
@@ -1716,19 +2052,20 @@ class GlWorldRenderer(
             val reloadArmDrop = if (reloading) 26f + 18f * sin(timeSec * 8f) else 0f
             val adsLift = if (aiming) -10f else 0f
 
+            val waveArm = if (emoteId == 0) -110f + sin(timeSec * 12f) * 28f else 0f
             drawArm(
                 torsoMat,
                 sideX = 0.265f,
-                upperRxDeg = -46f - kickDeg + adsLift + crawlArmR + breath * 1.5f,
-                upperRzDeg = if (airborne) 14f else 6f,
-                elbowRxDeg = -58f,
+                upperRxDeg = if (emoteId == 0) waveArm else (-46f - kickDeg + adsLift + crawlArmR + breath * 1.5f),
+                upperRzDeg = if (emoteId == 0) 32f else if (airborne) 14f else 6f,
+                elbowRxDeg = if (emoteId == 0) -28f else -58f,
                 sleeveHex = colorA,
                 simplified = simplified
             )
             drawArm(
                 torsoMat,
                 sideX = -0.265f,
-                upperRxDeg = -54f - kickDeg * 0.6f + adsLift + crawlArmL + reloadArmDrop,
+                upperRxDeg = if (emoteId == 3) -118f else (-54f - kickDeg * 0.6f + adsLift + crawlArmL + reloadArmDrop),
                 upperRzDeg = if (airborne) -18f else -26f,
                 elbowRxDeg = -48f + (if (reloading) 22f else 0f),
                 sleeveHex = colorA,
@@ -1740,7 +2077,14 @@ class GlWorldRenderer(
             if (reloading) Matrix.rotateM(childMatrix, 0, 22f, 0f, 1f, 0f)
             if (kick > 0.01f) Matrix.rotateM(childMatrix, 0, -kick * 28f, 1f, 0f, 0f)
             Matrix.multiplyMM(tmpGunRoot, 0, torsoMat, 0, childMatrix, 0)
-            drawDetailedGunAtLocal(tmpGunRoot, weaponId, weaponSkin, kick, timeSec, muzzleFlash, simplified = simplified)
+            drawDetailedGunAtLocal(
+                tmpGunRoot, weaponId, weaponSkin, kick, timeSec, muzzleFlash,
+                simplified = simplified,
+                hasSuppressor = hasSuppressor,
+                hasExtendedMag = hasExtendedMag,
+                hasForegrip = hasForegrip,
+                equippedScope = equippedScope
+            )
         }
 
         if (decorations.isNotEmpty()) {
@@ -1842,7 +2186,7 @@ class GlWorldRenderer(
         Matrix.setIdentityM(tmpLocal, 0)
         Matrix.translateM(tmpLocal, 0, 0f, -0.435f, 0.035f)
         Matrix.multiplyMM(childMatrix, 0, kneeMat, 0, tmpLocal, 0)
-        drawMesh(bootMesh, childMatrix, "#181614", texId = fabricTex, specular = 0.26f)
+        drawMesh(bootMesh, childMatrix, "#525458", texId = cargoTex, specular = 0.26f)
     }
 
     private fun drawArm(
@@ -1906,7 +2250,12 @@ class GlWorldRenderer(
         kick: Float,
         timeSec: Float,
         muzzleFlash: Boolean = false,
-        simplified: Boolean = false
+        simplified: Boolean = false,
+        hasSuppressor: Boolean = false,
+        hasExtendedMag: Boolean = false,
+        hasForegrip: Boolean = false,
+        equippedScope: Int = 0,
+        laserActive: Boolean = false
     ) {
         val spec = GameCatalog.gunVisualSpec(weaponId)
         val L = spec.bodyLen
@@ -2022,6 +2371,31 @@ class GlWorldRenderer(
                 drawChamfer(gunMat, 0f, 0.085f, f + 0.1f, 0.022f, 0.045f, 0.022f, c2, texId = gunmetalTex)
                 drawChamfer(gunMat, 0f, 0.075f, -f + 0.05f, 0.042f, 0.04f, 0.022f, c2, texId = gunmetalTex)
             }
+        }
+        // Visible Attachment Upgrades
+        if (hasSuppressor && !spec.suppressed && weaponId !in 49..51) {
+            drawCylX(gunMat, 0f, 0f, muzzleZ + 0.11f, 0.078f, 0.22f, "#181b1e")
+        }
+        if (hasForegrip && spec.handguardLen > 0.08f) {
+            drawChamfer(gunMat, 0f, -0.09f, f + spec.handguardLen * 0.45f, 0.044f, 0.14f, 0.048f, "#202428", texId = gunmetalTex)
+        }
+        if (hasExtendedMag && (spec.magType == "s" || spec.magType == "c")) {
+            drawChamfer(gunMat, 0f, -0.25f, mz + 0.05f, 0.068f, 0.12f, 0.078f, "#ffb020", texId = gunmetalTex)
+        }
+        if (equippedScope >= 2 && spec.scopeType != "s") {
+            drawCylX(gunMat, 0f, 0.125f, 0f, 0.062f, 0.26f, "#191c20")
+            drawCylX(gunMat, 0f, 0.125f, 0.14f, 0.076f, 0.04f, "#22ccff", emissive = true)
+        }
+        if (weaponId == 50) {
+            // Crossbow Prod Bow Arms
+            drawChamferRot(gunMat, -0.18f, 0.01f, f + spec.handguardLen, 0.36f, 0.03f, 0.06f, "#3b4248", 0f, -14f)
+            drawChamferRot(gunMat, 0.18f, 0.01f, f + spec.handguardLen, 0.36f, 0.03f, 0.06f, "#3b4248", 0f, 14f)
+        }
+        if (laserActive && weaponId !in 49..52) {
+            // Tactical green aiming laser module & projected beam
+            drawChamfer(gunMat, 0.056f, -0.018f, f + spec.handguardLen * 0.5f, 0.032f, 0.028f, 0.09f, "#22262a", texId = gunmetalTex)
+            drawBox(gunMat, 0.056f, -0.018f, f + spec.handguardLen * 0.5f + 0.05f, 0.014f, 0.014f, 0.014f, "#22ff55", emissive = true)
+            drawBox(gunMat, 0.056f, -0.018f, muzzleZ + 2.4f, 0.008f, 0.008f, 4.8f, "#38ff66", emissive = true, customEmissive = "#18dd44")
         }
         if (spec.bipod) {
             drawChamferRot(gunMat, -0.07f, -0.12f, f + 0.25f, 0.022f, 0.24f, 0.022f, c2, 17f, 0f, texId = gunmetalTex)
@@ -2309,17 +2683,20 @@ class GlWorldRenderer(
             uniform vec3 uCameraPos;
             uniform float uSpecular;
             uniform vec3 uGrade;
+            uniform vec3 uSunDir;
+            uniform vec3 uSunColor;
+            uniform float uHemiScale;
             varying vec3 vWorldNormal;
             varying vec3 vWorldPos;
             varying vec2 vTexCoord;
             varying float vDepth;
-            const vec3 SUN_DIR = vec3(0.4519, 0.8235, 0.3615);
             void main() {
                 vec4 tex = texture2D(uTexture, vTexCoord + uUvOffset);
                 vec3 n = normalize(vWorldNormal);
+                vec3 sunDir = normalize(uSunDir);
                 vec3 viewDir = normalize(uCameraPos - vWorldPos);
-                vec3 halfVec = normalize(SUN_DIR + viewDir);
-                float ndotl = dot(n, SUN_DIR);
+                vec3 halfVec = normalize(sunDir + viewDir);
+                float ndotl = dot(n, sunDir);
                 float sun = max(ndotl, 0.0) * 0.74 + max(ndotl * 0.5 + 0.5, 0.0) * 0.14;
                 float ndoth = max(dot(n, halfVec), 0.0);
                 float s2 = ndoth * ndoth;
@@ -2328,10 +2705,10 @@ class GlWorldRenderer(
                 float spec = s8 * (uSpecular * 0.78 + 0.03);
                 float omv = 1.0 - max(dot(n, viewDir), 0.0);
                 float rim = omv * omv * omv * 0.14;
-                vec3 hemi = mix(vec3(0.35, 0.37, 0.42), vec3(0.90, 0.87, 0.80), n.y * 0.5 + 0.5);
+                vec3 hemi = mix(vec3(0.35, 0.37, 0.42), vec3(0.90, 0.87, 0.80), n.y * 0.5 + 0.5) * uHemiScale;
                 vec3 baseCol = uColor.rgb * tex.rgb;
-                vec3 sunWarm = vec3(1.0, 0.94, 0.84) * sun;
-                vec3 lit = baseCol * (hemi + sunWarm) + vec3(spec) * vec3(1.0, 0.96, 0.90) + baseCol * rim + uEmissive;
+                vec3 sunWarm = uSunColor * sun;
+                vec3 lit = baseCol * (hemi + sunWarm) + vec3(spec) * mix(vec3(1.0), uSunColor, 0.45) + baseCol * rim + uEmissive;
 
                 float luma = dot(lit, vec3(0.299, 0.587, 0.114));
                 vec3 graded = mix(vec3(luma), lit, uGrade.x);
@@ -2354,20 +2731,23 @@ class GlWorldRenderer(
             uniform vec2 uFogRange;
             uniform vec2 uUvOffset;
             uniform vec3 uGrade;
+            uniform vec3 uSunDir;
+            uniform vec3 uSunColor;
+            uniform float uHemiScale;
             varying vec3 vWorldNormal;
             varying vec3 vWorldPos;
             varying vec2 vTexCoord;
             varying float vDepth;
-            const vec3 SUN_DIR = vec3(0.4519, 0.8235, 0.3615);
             void main() {
                 vec4 tex = texture2D(uTexture, vTexCoord + uUvOffset);
                 if (tex.a * uColor.a < 0.24) {
                     discard;
                 }
                 vec3 n = normalize(vWorldNormal);
-                float sun = max(dot(n, SUN_DIR) * 0.5 + 0.5, 0.2) * 0.86;
-                vec3 hemi = mix(vec3(0.32, 0.36, 0.38), vec3(0.86, 0.86, 0.78), n.y * 0.5 + 0.5);
-                vec3 lit = uColor.rgb * tex.rgb * (hemi + vec3(1.0, 0.94, 0.84) * sun);
+                vec3 sunDir = normalize(uSunDir);
+                float sun = max(dot(n, sunDir) * 0.5 + 0.5, 0.2) * 0.86;
+                vec3 hemi = mix(vec3(0.32, 0.36, 0.38), vec3(0.86, 0.86, 0.78), n.y * 0.5 + 0.5) * uHemiScale;
+                vec3 lit = uColor.rgb * tex.rgb * (hemi + uSunColor * sun);
                 float luma = dot(lit, vec3(0.299, 0.587, 0.114));
                 vec3 graded = mix(vec3(luma), lit, uGrade.x);
                 graded = clamp(graded / (graded + vec3(0.20)) * 1.18, 0.0, 1.0);

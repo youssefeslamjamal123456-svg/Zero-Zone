@@ -58,26 +58,52 @@ data class PlayerProfile(
     fun resolvedFriendCode(): String =
         friendCode.takeIf { it.length in 3..16 } ?: computeFriendCode(userId)
 
-    fun settingsObj(): GameSettings = GameSettings(
-        aimAssist = (settings["aimAssist"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
-        autoFire = ((settings["autoFire"] as? Number)?.toInt() ?: 0) == 1,
-        sensitivity = (settings["sensitivity"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
-        adsSensitivity = (settings["adsSensitivity"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
-        fpsCap = (settings["fpsCap"] as? Number)?.toInt()?.takeIf { it in listOf(30, 60, 90, 120, 144, 165, 360) } ?: 120,
-        showFps = ((settings["showFps"] as? Number)?.toInt() ?: 1) == 1,
-        graphicsQuality = (settings["graphicsQuality"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 3,
-        graphicsStyle = (settings["graphicsStyle"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 1,
-        hudStyle = (settings["hudStyle"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 0,
-        soundEnabled = ((settings["soundEnabled"] as? Number)?.toInt() ?: 1) == 1,
-        fpsBoostMode = (settings["fpsBoostMode"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1
-    )
+    fun settingsObj(): GameSettings {
+        val flags = (settings["miscFlags"] as? Number)?.toLong() ?: GameSettings.DEFAULT_MISC_FLAGS
+        return GameSettings(
+            aimAssist = (settings["aimAssist"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
+            autoFire = ((settings["autoFire"] as? Number)?.toInt() ?: 0) == 1,
+            sensitivity = (settings["sensitivity"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
+            adsSensitivity = (settings["adsSensitivity"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
+            fpsCap = (settings["fpsCap"] as? Number)?.toInt()?.takeIf { it in listOf(30, 60, 90, 120, 144, 165, 360) } ?: 120,
+            showFps = ((settings["showFps"] as? Number)?.toInt() ?: 1) == 1,
+            graphicsQuality = (settings["graphicsQuality"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 3,
+            graphicsStyle = (settings["graphicsStyle"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 1,
+            hudStyle = (settings["hudStyle"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 0,
+            soundEnabled = ((settings["soundEnabled"] as? Number)?.toInt() ?: 1) == 1,
+            fpsBoostMode = (settings["fpsBoostMode"] as? Number)?.toInt()?.coerceIn(0, 2) ?: 1,
+            gyroMode = (flags and 0x3L).toInt().coerceIn(0, 2),
+            autoLoot = ((flags ushr 2) and 0x1L) == 1L,
+            peekEnabled = ((flags ushr 3) and 0x1L) == 1L,
+            weatherMode = ((flags ushr 4) and 0x7L).toInt().coerceIn(0, 4),
+            slideButtonEnabled = ((flags ushr 7) and 0x1L) == 1L,
+            equippedEmote = ((flags ushr 8) and 0x3L).toInt().coerceIn(0, 3),
+            operatorSkill = ((flags ushr 10) and 0x1L).toInt().coerceIn(0, 1)
+        )
+    }
 
     fun suitCoinCount(suitId: String): Int = (suitCoins[suitId] as? Number)?.toInt() ?: 0
     fun suitPityCount(suitId: String): Int = (suitPity[suitId] as? Number)?.toInt() ?: 0
     fun upgradeLevel(id: String): Int = (weaponUpgrades[id] as? Number)?.toInt()?.coerceIn(0, 5) ?: 0
 
+    fun rpPoints(): Long = (suitPity["_rp_pts"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: (xp / 3L)
+    fun rpLevel(): Int = (1 + (rpPoints() / 100L).toInt()).coerceAtLeast(1)
+    fun rpTierClaimed(): Int = (weaponUpgrades["_rp_tclm"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+    fun dailyStreakDay(): Int = (suitPity["_daily_day"] as? Number)?.toInt()?.coerceIn(0, 7) ?: 0
+    fun dailyLastEpochDay(): Long = (suitPity["_daily_epoch"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+    fun careerHeadshots(): Long = (suitPity["_hs"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+    fun careerDamage(): Long = (suitPity["_dmg"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+    fun careerZombieKills(): Long = (suitPity["_zmb"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+    fun careerSniperKills(): Long = (suitPity["_snp"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+    fun careerDropsLooted(): Long = (suitPity["_drops"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+    fun careerBestStreak(): Long = (suitPity["_stk"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+    fun missionCycle(slot: Int): Int = (weaponUpgrades["_mc_$slot"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+    fun missionBaseline(slot: Int): Long = (weaponUpgrades["_mb_$slot"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+
     fun upgradesAsIntMap(): Map<String, Int> =
-        weaponUpgrades.mapValues { (_, v) -> (v as? Number)?.toInt()?.coerceIn(0, 5) ?: 0 }
+        weaponUpgrades
+            .filterKeys { !it.startsWith("_") }
+            .mapValues { (_, v) -> (v as? Number)?.toInt()?.coerceIn(0, 5) ?: 0 }
 
     fun hudOffsets(): Map<String, HudOffset> = hudPositions.mapNotNull { (k, v) ->
         val x = (v["x"] as? Number)?.toFloat() ?: return@mapNotNull null
@@ -110,7 +136,8 @@ data class PlayerProfile(
             "graphicsStyle" to 1L,
             "hudStyle" to 0L,
             "soundEnabled" to 1L,
-            "fpsBoostMode" to 1L
+            "fpsBoostMode" to 1L,
+            "miscFlags" to GameSettings.DEFAULT_MISC_FLAGS
         )
 
         fun defaultCreateMap(userId: String, displayName: String): Map<String, Any> {
@@ -158,8 +185,27 @@ data class GameSettings(
     val graphicsStyle: Int = 1,
     val hudStyle: Int = 0,
     val soundEnabled: Boolean = true,
-    val fpsBoostMode: Int = 1
+    val fpsBoostMode: Int = 1,
+    val gyroMode: Int = 0,
+    val autoLoot: Boolean = true,
+    val peekEnabled: Boolean = true,
+    val weatherMode: Int = 0,
+    val slideButtonEnabled: Boolean = true,
+    val equippedEmote: Int = 0,
+    val operatorSkill: Int = 0
 ) {
+    fun encodeMiscFlags(): Long {
+        var f = 0L
+        f = f or (gyroMode.coerceIn(0, 2).toLong())
+        if (autoLoot) f = f or (1L shl 2)
+        if (peekEnabled) f = f or (1L shl 3)
+        f = f or (weatherMode.coerceIn(0, 4).toLong() shl 4)
+        if (slideButtonEnabled) f = f or (1L shl 7)
+        f = f or (equippedEmote.coerceIn(0, 3).toLong() shl 8)
+        f = f or (operatorSkill.coerceIn(0, 1).toLong() shl 10)
+        return f
+    }
+
     fun toFirestoreMap(): Map<String, Long> = mapOf(
         "aimAssist" to aimAssist.toLong(),
         "autoFire" to if (autoFire) 1L else 0L,
@@ -171,8 +217,14 @@ data class GameSettings(
         "graphicsStyle" to graphicsStyle.toLong(),
         "hudStyle" to hudStyle.toLong(),
         "soundEnabled" to if (soundEnabled) 1L else 0L,
-        "fpsBoostMode" to fpsBoostMode.toLong()
+        "fpsBoostMode" to fpsBoostMode.toLong(),
+        "miscFlags" to encodeMiscFlags()
     )
+
+    companion object {
+        // Default: gyro=0, autoLoot=true(bit2=4), peekEnabled=true(bit3=8), weather=0, slide=true(bit7=128) => 140L
+        const val DEFAULT_MISC_FLAGS = 4L or 8L or 128L
+    }
 }
 
 data class HudOffset(val x: Float, val y: Float, val scale: Float = 1f)

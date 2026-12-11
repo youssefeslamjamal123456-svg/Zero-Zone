@@ -182,7 +182,11 @@ object GameCatalog {
         WeaponSpec(45, "Sawed-off", 14f, 25f, 0.6f, 0.12f, "#aa7755", pellets = 6),
         WeaponSpec(46, "Mk12", 33f, 140f, 0.3f, 0.006f, "#778899"),
         WeaponSpec(47, "K2", 19f, 80f, 0.1f, 0.026f, "#99aa88"),
-        WeaponSpec(48, "ACE32", 25f, 78f, 0.11f, 0.04f, "#aa8899")
+        WeaponSpec(48, "ACE32", 25f, 78f, 0.11f, 0.04f, "#aa8899"),
+        WeaponSpec(49, "RPG-7 🚀", 165f, 135f, 2.2f, 0.004f, "#ff5522"),
+        WeaponSpec(50, "القوس الصامت 🏹", 85f, 115f, 1.05f, 0.002f, "#44ddaa", zoom = true),
+        WeaponSpec(51, "مسدس الإشارة 🎆", 15f, 120f, 2.5f, 0.005f, "#ff3366"),
+        WeaponSpec(52, "MGL-140 💣", 125f, 95f, 1.35f, 0.015f, "#ffaa22")
     )
 
     val WEAPON_CATEGORIES: List<WeaponCategory> = listOf(
@@ -192,6 +196,24 @@ object GameCatalog {
         WeaponCategory("💥 شوتجن", listOf(3, 13, 32, 33, 45)),
         WeaponCategory("🎯 قناصة ودقيقة", listOf(4, 8, 14, 15, 26, 27, 28, 29, 30, 31, 42, 43, 46)),
         WeaponCategory("⚙️ رشاشات ثقيلة", listOf(16, 34, 35))
+    )
+
+    val GAME_MODES: List<Pair<String, String>> = listOf(
+        "classic" to "🪂 باتل رويال (Classic)",
+        "arena" to "⚔️ مستودع 4v4 (TDM)",
+        "zombie" to "🧟 ليل الزومبي (Waves)",
+        "sniper" to "🎯 حرب القناصات",
+        "payload" to "🚀 أسلحة ثقيلة RPG",
+        "training" to "🎪 ساحة التدريب"
+    )
+
+    val SQUAD_NAMES: List<String> = listOf("👤 سولو (فردي)", "👥 ثنائي (Duo + حليف)", "🛡️ سكواد (4 ضد الكل)")
+
+    val EMOTE_NAMES: List<String> = listOf(
+        "🫡 تحية عسكرية",
+        "🕺 رقصة النصر",
+        "💪 استعراض القوة",
+        "👑 تاج القائد"
     )
 
     val MAPS: List<MapConfig> = listOf(
@@ -367,12 +389,12 @@ object GameCatalog {
     }
 
     fun gunType(weaponId: Int): String = when (weaponId) {
-        0, 36, 37, 38 -> "p"
+        0, 36, 37, 38, 51 -> "p"
         1, 7, 11, 12, 17, 24, 25, 39, 44 -> "s"
-        3, 13, 32, 33, 45 -> "g"
-        4, 8, 14, 30, 31, 43 -> "n"
+        3, 13, 32, 33, 45, 52 -> "g"
+        4, 8, 14, 30, 31, 43, 50 -> "n"
         15, 26, 27, 28, 29, 42, 46 -> "d"
-        16, 34, 35 -> "l"
+        16, 34, 35, 49 -> "l"
         else -> "a"
     }
 
@@ -421,6 +443,10 @@ object GameCatalog {
             38 -> base.copy(revolver = true, magType = null)
             42 -> base.copy(stockType = "b", handguardLen = 0.20f)
             46 -> base.copy(stockType = "s")
+            49 -> GunVisualSpec(0.76f, 0.32f, 0.72f, null, "n", "i", wood = true, thickBarrel = true)
+            50 -> GunVisualSpec(0.54f, 0.28f, 0.36f, null, "f", "r", wood = true)
+            51 -> GunVisualSpec(0.32f, 0f, 0.14f, null, "n", "i", thickBarrel = true)
+            52 -> GunVisualSpec(0.46f, 0.22f, 0.24f, "d", "s", "r", thickBarrel = true)
             else -> base
         }
     }

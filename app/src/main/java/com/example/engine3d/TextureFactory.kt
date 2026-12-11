@@ -118,6 +118,64 @@ object TextureFactory {
     }
 
     /**
+     * Seamless brushed brass cartridge texture extracted cleanly from the .308 cartridge albedo sheet.
+     */
+    fun createBrassTexture(context: Context): Int {
+        val src = decodeMutablePot(context, R.drawable.tex_brass_308_albedo, 512)
+        val patch = Bitmap.createBitmap(src, 268, 252, 116, 152)
+        val mirrored = Bitmap.createBitmap(232, 304, Bitmap.Config.ARGB_8888)
+        val mc = Canvas(mirrored)
+        mc.drawBitmap(patch, 0f, 0f, null)
+        mc.save()
+        mc.scale(-1f, 1f, 174f, 76f)
+        mc.drawBitmap(patch, 116f, 0f, null)
+        mc.restore()
+        mc.save()
+        mc.scale(1f, -1f, 58f, 228f)
+        mc.drawBitmap(patch, 0f, 152f, null)
+        mc.restore()
+        mc.save()
+        mc.scale(-1f, -1f, 174f, 228f)
+        mc.drawBitmap(patch, 116f, 152f, null)
+        mc.restore()
+
+        val out = Bitmap.createScaledBitmap(mirrored, 512, 512, true)
+        src.recycle()
+        patch.recycle()
+        mirrored.recycle()
+        return uploadBitmap(out, repeat = true)
+    }
+
+    /**
+     * Seamless dark tactical cargo & boot nylon weave texture sampled from character outfit atlas.
+     */
+    fun createCargoFabricTexture(context: Context): Int {
+        val src = decodeMutablePot(context, R.drawable.tex_tactical_cargo_atlas, 512)
+        val patch = Bitmap.createBitmap(src, 132, 146, 44, 58)
+        val mirrored = Bitmap.createBitmap(88, 116, Bitmap.Config.ARGB_8888)
+        val mc = Canvas(mirrored)
+        mc.drawBitmap(patch, 0f, 0f, null)
+        mc.save()
+        mc.scale(-1f, 1f, 66f, 29f)
+        mc.drawBitmap(patch, 44f, 0f, null)
+        mc.restore()
+        mc.save()
+        mc.scale(1f, -1f, 22f, 87f)
+        mc.drawBitmap(patch, 0f, 58f, null)
+        mc.restore()
+        mc.save()
+        mc.scale(-1f, -1f, 66f, 87f)
+        mc.drawBitmap(patch, 44f, 58f, null)
+        mc.restore()
+
+        val out = Bitmap.createScaledBitmap(mirrored, 512, 512, true)
+        src.recycle()
+        patch.recycle()
+        mirrored.recycle()
+        return uploadBitmap(out, repeat = true)
+    }
+
+    /**
      * Seamless 1024x1024 real human skin texture sampled directly from the photographic portrait
      * so neck, ears, forearms, and first-person hands share natural human pores & complexion.
      */

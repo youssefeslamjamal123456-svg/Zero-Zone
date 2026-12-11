@@ -27,6 +27,12 @@ object SfxType {
     const val FOOTSTEP = 15
     const val EMPTY_CLICK = 16
     const val KILL_CONFIRM = 17
+    const val ROCKET_LAUNCH = 18
+    const val FLARE_LAUNCH = 19
+    const val FLASHBANG = 20
+    const val SLIDE_VAULT = 21
+    const val UAV_PING = 22
+    const val ZOMBIE_GROWL = 23
 }
 
 class SoundEngine {
@@ -97,7 +103,13 @@ class SoundEngine {
         SfxType.FLESH_HIT to synthImpact(durSec = 0.08f, pitch = 210f, decay = 36f),
         SfxType.FOOTSTEP to synthFootstep(),
         SfxType.EMPTY_CLICK to synthTone(durSec = 0.045f, freq = 1450f, decay = 65f, noiseMix = 0.45f),
-        SfxType.KILL_CONFIRM to synthKillConfirm()
+        SfxType.KILL_CONFIRM to synthKillConfirm(),
+        SfxType.ROCKET_LAUNCH to synthGunshot(durSec = 0.42f, pitchStart = 140f, decay = 5.8f, punch = 0.95f, crack = 0.65f),
+        SfxType.FLARE_LAUNCH to synthTone(durSec = 0.34f, freq = 1240f, decay = 8f, noiseMix = 0.42f),
+        SfxType.FLASHBANG to synthTone(durSec = 0.55f, freq = 3400f, decay = 6.2f, noiseMix = 0.32f),
+        SfxType.SLIDE_VAULT to synthImpact(durSec = 0.16f, pitch = 310f, decay = 20f),
+        SfxType.UAV_PING to synthTone(durSec = 0.22f, freq = 1680f, decay = 11f, noiseMix = 0.0f),
+        SfxType.ZOMBIE_GROWL to synthImpact(durSec = 0.32f, pitch = 92f, decay = 8f)
     )
 
     private fun synthGunshot(durSec: Float, pitchStart: Float, decay: Float, punch: Float, crack: Float): ShortArray {

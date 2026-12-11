@@ -13,9 +13,11 @@ import com.example.data.PlayerProfile
 import com.example.data.RoomPlayerState
 import com.example.data.SocialMultiplayerDataSource
 import com.example.engine3d.BattleSimulation
+import com.example.engine3d.HudSnapshot
 import com.example.engine3d.LobbyPreviewState
 import com.example.engine3d.MatchConfig
 import com.example.game.GameCatalog
+import com.example.game.PassMissionEngine
 import com.example.game.SkinItem
 import com.example.game.SkinType
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -118,6 +120,9 @@ class GameViewModel(
 
     private val _selectedMode = MutableStateFlow("classic")
     val selectedMode: StateFlow<String> = _selectedMode.asStateFlow()
+
+    private val _selectedSquadSize = MutableStateFlow(1)
+    val selectedSquadSize: StateFlow<Int> = _selectedSquadSize.asStateFlow()
 
     private val _activeRoomCode = MutableStateFlow<String?>(null)
     val activeRoomCode: StateFlow<String?> = _activeRoomCode.asStateFlow()
@@ -347,7 +352,16 @@ class GameViewModel(
     }
 
     fun setGameMode(mode: String) {
-        _selectedMode.value = if (mode == "arena") "arena" else "classic"
+        val valid = setOf("classic", "arena", "zombie", "sniper", "payload", "training")
+        _selectedMode.value = if (mode in valid) mode else "classic"
+    }
+
+    fun setSquadSize(size: Int) {
+        _selectedSquadSize.value = when (size) {
+            2 -> 2
+            4 -> 4
+            else -> 1
+        }
     }
 
     fun currentLobbyPreview(profile: PlayerProfile): LobbyPreviewState = LobbyPreviewState(
@@ -624,6 +638,136 @@ class GameViewModel(
         )
     }
 
+    fun claimRotatingMission(profile: PlayerProfile, slot: Int) {
+        val mission = PassMissionEngine.missionForSlot(profile, slot)
+        if (!mission.completed) {
+            _bannerMessage.value = "⚠️ أكمل متطلبات المهمة أولاً (${mission.progress}/${mission.target})"
+            return
+        }
+        val upgrades = profile.weaponUpgrades.toMutableMap()
+        upgrades["_mc_$slot"] = (mission.cycle + 1).toLong()
+        upgrades["_mb_$slot"] = PassMissionEngine.metricValue(profile, mission.metric)
+        val pity = profile.suitPity.toMutableMap()
+        pity["_rp_pts"] = profile.rpPoints() + mission.rewardRp
+
+        updateFields(
+            mapOf(
+                "coins" to (profile.coins + mission.rewardCoins),
+                "zzc" to (profile.zzc + mission.rewardZzc),
+                "materials" to (profile.materials + mission.rewardMaterials),
+                "weaponUpgrades" to upgrades,
+                "suitPity" to pity
+            ),
+            successMsg = "🎖️ تم الاستلام (+${mission.rewardRp} RP) وتجددت بمهمة جديدة أقوى!"
+        )
+    }
+
+    fun rerollRotatingMission(profile: PlayerProfile, slot: Int) {
+        val cost = 50L
+        if (profile.coins < cost) {
+            _bannerMessage.value = "⚠️ تحتاج 50 🪙 لتبديل المهمة بمهمة جديدة"
+            return
+        }
+        val mission = PassMissionEngine.missionForSlot(profile, slot)
+        val upgrades = profile.weaponUpgrades.toMutableMap()
+        upgrades["_mc_$slot"] = (mission.cycle + 1).toLong()
+        upgrades["_mb_$slot"] = PassMissionEngine.metricValue(profile, mission.metric)
+        updateFields(
+            mapOf(
+                "coins" to (profile.coins - cost),
+                "weaponUpgrades" to upgrades
+            ),
+            successMsg = "🔄 تم تجديد المهمة بتحدي جديد!"
+        )
+    }
+
+    fun claimAllMissions(profile: PlayerProfile) {
+        val completed = PassMissionEngine.allActiveMissions(profile).filter { it.completed }
+        if (completed.isEmpty()) {
+            _bannerMessage.value = "ℹ️ مفيش مهام مكتملة حالياً — العب وهي تتجدد تلقائياً!"
+            return
+        }
+        val upgrades = profile.weaponUpgrades.toMutableMap()
+        var totalCoins = 0L
+        var totalZzc = 0L
+        var totalMats = 0L
+        var totalRp = 0L
+        for (m in completed) {
+            upgrades["_mc_${m.slot}"] = (m.cycle + 1).toLong()
+            upgrades["_mb_${m.slot}"] = PassMissionEngine.metricValue(profile, m.metric)
+            totalCoins += m.rewardCoins
+            totalZzc += m.rewardZzc
+            totalMats += m.rewardMaterials
+            totalRp += m.rewardRp
+        }
+        val pity = profile.suitPity.toMutableMap()
+        pity["_rp_pts"] = profile.rpPoints() + totalRp
+
+        updateFields(
+            mapOf(
+                "coins" to (profile.coins + totalCoins),
+                "zzc" to (profile.zzc + totalZzc),
+                "materials" to (profile.materials + totalMats),
+                "weaponUpgrades" to upgrades,
+                "suitPity" to pity
+            ),
+            successMsg = "⚡ استلمت ${completed.size} مهام (+$totalCoins 🪙, +$totalRp RP) وتجددت مكانها فوراً!"
+        )
+    }
+
+    fun claimNextRpTier(profile: PlayerProfile) {
+        val nextTier = profile.rpTierClaimed() + 1
+        if (profile.rpLevel() < nextTier) {
+            _bannerMessage.value = "🔒 اجمع المزيد من نقاط RP للوصول لمستوى RP $nextTier"
+            return
+        }
+        val reward = PassMissionEngine.tierRewardFor(nextTier)
+        val upgrades = profile.weaponUpgrades.toMutableMap()
+        upgrades["_rp_tclm"] = nextTier.toLong()
+        val nextOwned = if (reward.bonusSkinId != null) {
+            (profile.ownedSkins + reward.bonusSkinId).distinct()
+        } else {
+            profile.ownedSkins
+        }
+        updateFields(
+            mapOf(
+                "coins" to (profile.coins + reward.coins),
+                "zzc" to (profile.zzc + reward.zzc),
+                "materials" to (profile.materials + reward.materials),
+                "ownedSkins" to nextOwned,
+                "weaponUpgrades" to upgrades
+            ),
+            successMsg = "🏆 مبروك! استلمت مكافأة مستوى RP $nextTier!"
+        )
+    }
+
+    fun claimDailyLoginReward(profile: PlayerProfile) {
+        val todayEpoch = System.currentTimeMillis() / 86_400_000L
+        val lastEpoch = profile.dailyLastEpochDay()
+        if (lastEpoch == todayEpoch) {
+            _bannerMessage.value = "✅ استلمت مكافأة اليوم بالفعل — ارجع بكرة!"
+            return
+        }
+        val nextDay = if (lastEpoch == todayEpoch - 1L) {
+            (profile.dailyStreakDay() % 7) + 1
+        } else {
+            1
+        }
+        val reward = PassMissionEngine.DAILY_REWARDS[nextDay - 1]
+        val pity = profile.suitPity.toMutableMap()
+        pity["_daily_day"] = nextDay.toLong()
+        pity["_daily_epoch"] = todayEpoch
+        updateFields(
+            mapOf(
+                "coins" to (profile.coins + reward.coins),
+                "zzc" to (profile.zzc + reward.zzc),
+                "materials" to (profile.materials + reward.materials),
+                "suitPity" to pity
+            ),
+            successMsg = "🎁 استلمت مكافأة اليوم $nextDay: ${reward.label}!"
+        )
+    }
+
     fun claimPassReward(
         profile: PlayerProfile,
         rewardId: String,
@@ -742,6 +886,7 @@ class GameViewModel(
             upgrades = profile.upgradesAsIntMap(),
             settings = profile.settingsObj(),
             mode = _selectedMode.value,
+            squadSize = if (_selectedMode.value == "classic") _selectedSquadSize.value else 1,
             isOnlineRoom = false,
             fillBots = true,
             myUid = currentUserId,
@@ -753,10 +898,11 @@ class GameViewModel(
     }
 
     fun quickOnlineMatch(profile: PlayerProfile) {
+        val onlineMode = if (_selectedMode.value == "arena") "arena" else "classic"
         viewModelScope.launch {
             val res = socialRepository.quickMatchmaking(
                 profile = profile,
-                mode = _selectedMode.value,
+                mode = onlineMode,
                 mapIndex = profile.selectedMap.toInt().coerceIn(0, 2)
             )
             res.onSuccess { code ->
@@ -956,11 +1102,12 @@ class GameViewModel(
             }
             return
         }
+        val onlineMode = if (_selectedMode.value == "arena") "arena" else "classic"
         viewModelScope.launch {
             val res = socialRepository.createRoom(
                 profile = profile,
                 roomName = "معركة ${profile.displayName.take(12)}",
-                mode = _selectedMode.value,
+                mode = onlineMode,
                 mapIndex = profile.selectedMap.toInt().coerceIn(0, 2),
                 fillBots = true,
                 publicRoom = false,
@@ -1020,17 +1167,34 @@ class GameViewModel(
         }
     }
 
-    fun onMatchFinished(profile: PlayerProfile, kills: Int, rank: Int, won: Boolean, weaponUsed: String) {
+    fun onMatchFinished(profile: PlayerProfile, snap: HudSnapshot) {
         if (_matchResultRecorded.value) return
         _matchResultRecorded.value = true
+        val kills = snap.finalKills
+        val rank = snap.finalRank
+        val won = snap.matchWon
+        val weaponUsed = snap.finalWeaponUsed
+
         val earnedCoins = kills * 15 + (if (won) 250 else 0) + max(0, 40 - rank) * 3 + 30
         val earnedXp = kills * 25 + (if (won) 120 else 35) + max(0, 40 - rank) * 2
+        val earnedRp = (kills * 12L + (if (won) 60L else 20L) + snap.matchHeadshots * 8L).coerceAtLeast(15L)
+
         val oldLevel = profile.accountLevel()
         val updatedXp = profile.xp + earnedXp.toLong()
         val newLevel = (1 + (updatedXp / 250L).toInt()).coerceIn(1, 100)
         val levelsGained = max(0, newLevel - oldLevel)
         val levelBonusCoins = levelsGained * 250
         val levelBonusZzc = levelsGained * 10L
+
+        val updatedSuitPity = profile.suitPity.toMutableMap().apply {
+            this["_rp_pts"] = profile.rpPoints() + earnedRp
+            this["_hs"] = profile.careerHeadshots() + snap.matchHeadshots.toLong()
+            this["_dmg"] = profile.careerDamage() + snap.matchDamage.toLong()
+            this["_zmb"] = profile.careerZombieKills() + snap.matchZombieKills.toLong()
+            this["_snp"] = profile.careerSniperKills() + snap.matchSniperKills.toLong()
+            this["_drops"] = profile.careerDropsLooted() + snap.matchDropsLooted.toLong()
+            this["_stk"] = max(profile.careerBestStreak(), snap.matchMaxStreak.toLong())
+        }
 
         _lastCoinsAwarded.value = earnedCoins + levelBonusCoins
         _lastXpAwarded.value = earnedXp
@@ -1052,7 +1216,8 @@ class GameViewModel(
                 updatedZzc = profile.zzc + levelBonusZzc,
                 updatedTotalKills = profile.totalKills + kills,
                 updatedTotalWins = profile.totalWins + (if (won) 1L else 0L),
-                updatedTotalMatches = profile.totalMatches + 1L
+                updatedTotalMatches = profile.totalMatches + 1L,
+                updatedSuitPity = updatedSuitPity
             )
         }
     }

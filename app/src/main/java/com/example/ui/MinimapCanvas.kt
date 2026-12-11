@@ -50,6 +50,8 @@ fun MinimapCanvas(
     val dropStroke = remember { Stroke(width = 1.3f) }
     val blueZoneStroke = remember { Stroke(width = 2.6f) }
     val whiteZoneStroke = remember { Stroke(width = 1.4f) }
+    val redZoneStroke = remember { Stroke(width = 2.2f) }
+    val pinPath = remember { Path() }
 
     Canvas(
         modifier = modifier
@@ -93,11 +95,19 @@ fun MinimapCanvas(
             drawContext.canvas.nativeCanvas.drawText(p.name, px, pz - 5f, textPaint)
         }
 
+        // Vehicles colored by type (0=SUV, 1=Moto, 2=Buggy, 3=Boat)
         for (c in snapshot.cars) {
+            val vColor = when (c.vehicleType) {
+                1 -> Color(0xFFFF8A2B)
+                2 -> Color(0xFFA6FF4D)
+                3 -> Color(0xFF47C5FB)
+                else -> Color(0xFFFFD84D)
+            }
+            val half = if (c.vehicleType == 1) 2.0f else 2.5f
             drawRect(
-                color = Color(0xFFFFD84D),
-                topLeft = Offset(c.x * k - 2.2f, c.z * k - 2.2f),
-                size = Size(4.4f, 4.4f)
+                color = vColor,
+                topLeft = Offset(c.x * k - half, c.z * k - half),
+                size = Size(half * 2f, half * 2f)
             )
         }
 
@@ -151,6 +161,24 @@ fun MinimapCanvas(
             )
         }
 
+        // Bombardment Red Zone
+        if (snapshot.redZoneX != null && snapshot.redZoneZ != null && snapshot.redZoneR > 1f) {
+            val rx = snapshot.redZoneX * k
+            val rz = snapshot.redZoneZ * k
+            val rr = snapshot.redZoneR * k
+            drawCircle(
+                color = Color(0x40FF2626),
+                radius = rr,
+                center = Offset(rx, rz)
+            )
+            drawCircle(
+                color = Color(0xEEFF4040),
+                radius = rr,
+                center = Offset(rx, rz),
+                style = redZoneStroke
+            )
+        }
+
         // Electric Blue Zone
         drawCircle(
             color = Color(0xFF1898FF),
@@ -166,6 +194,37 @@ fun MinimapCanvas(
             center = Offset(snapshot.targetZoneX * k, snapshot.targetZoneZ * k),
             style = whiteZoneStroke
         )
+
+        // UAV Recon Enemies (red dots)
+        for (uav in snapshot.uavEnemies) {
+            val ux = uav.x * k
+            val uz = uav.z * k
+            drawCircle(color = Color.Black.copy(alpha = 0.7f), radius = 4.2f, center = Offset(ux, uz))
+            drawCircle(color = Color(0xFFFF3333), radius = 3.0f, center = Offset(ux, uz))
+        }
+
+        // Squad Allies (cyan circles)
+        for (ally in snapshot.allies) {
+            val ax = ally.x * k
+            val az = ally.z * k
+            drawCircle(color = Color.White, radius = 4.6f, center = Offset(ax, az))
+            drawCircle(color = Color(0xFF00E5FF), radius = 3.3f, center = Offset(ax, az))
+        }
+
+        // Tactical Ping Marker (golden diamond)
+        if (snapshot.pinX != null && snapshot.pinZ != null) {
+            val mx = snapshot.pinX * k
+            val mz = snapshot.pinZ * k
+            val r = if (expanded) 8f else 5.5f
+            pinPath.rewind()
+            pinPath.moveTo(mx, mz - r)
+            pinPath.lineTo(mx + r, mz)
+            pinPath.lineTo(mx, mz + r)
+            pinPath.lineTo(mx - r, mz)
+            pinPath.close()
+            drawPath(pinPath, color = Color(0xFFFFD15C))
+            drawCircle(color = Color.White, radius = r + 2.5f, center = Offset(mx, mz), style = vmStroke)
+        }
 
         // Player directional cone + marker
         val px = snapshot.playerX * k

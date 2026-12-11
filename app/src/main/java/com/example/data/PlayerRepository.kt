@@ -203,7 +203,8 @@ class PlayerRepository(
         updatedZzc: Long,
         updatedTotalKills: Long,
         updatedTotalWins: Long,
-        updatedTotalMatches: Long
+        updatedTotalMatches: Long,
+        updatedSuitPity: Map<String, Long>?
     ): Result<Unit> {
         val profilePath = "users/$userId"
         return try {
@@ -226,18 +227,19 @@ class PlayerRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
-            batch.update(
-                profileRef,
-                mapOf(
-                    "coins" to updatedCoins.coerceAtLeast(0L),
-                    "xp" to updatedXp.coerceAtLeast(0L),
-                    "zzc" to updatedZzc.coerceAtLeast(0L),
-                    "totalKills" to updatedTotalKills.coerceAtLeast(0L),
-                    "totalWins" to updatedTotalWins.coerceAtLeast(0L),
-                    "totalMatches" to updatedTotalMatches.coerceAtLeast(0L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val profileUpdates = mutableMapOf<String, Any>(
+                "coins" to updatedCoins.coerceAtLeast(0L),
+                "xp" to updatedXp.coerceAtLeast(0L),
+                "zzc" to updatedZzc.coerceAtLeast(0L),
+                "totalKills" to updatedTotalKills.coerceAtLeast(0L),
+                "totalWins" to updatedTotalWins.coerceAtLeast(0L),
+                "totalMatches" to updatedTotalMatches.coerceAtLeast(0L),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (updatedSuitPity != null && updatedSuitPity.size <= 20) {
+                profileUpdates["suitPity"] = updatedSuitPity
+            }
+            batch.update(profileRef, profileUpdates)
             batch.commit().await()
             val newLevel = (1 + (updatedXp / 250L).toInt()).coerceIn(1, 100)
             runCatching {

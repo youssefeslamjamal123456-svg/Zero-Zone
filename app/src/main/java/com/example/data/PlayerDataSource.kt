@@ -88,7 +88,8 @@ interface PlayerDataSource {
         updatedZzc: Long,
         updatedTotalKills: Long,
         updatedTotalWins: Long,
-        updatedTotalMatches: Long
+        updatedTotalMatches: Long,
+        updatedSuitPity: Map<String, Long>? = null
     ): Result<Unit>
 }
 
@@ -174,7 +175,8 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
         updatedZzc: Long,
         updatedTotalKills: Long,
         updatedTotalWins: Long,
-        updatedTotalMatches: Long
+        updatedTotalMatches: Long,
+        updatedSuitPity: Map<String, Long>?
     ): Result<Unit> {
         val current = profileFlow.value ?: loadProfile(userId, "القائد")
         val updatedProfile = current.copy(
@@ -183,7 +185,8 @@ class LocalDevicePlayerRepository(context: Context) : PlayerDataSource {
             zzc = updatedZzc.coerceAtLeast(0L),
             totalKills = updatedTotalKills.coerceAtLeast(0L),
             totalWins = updatedTotalWins.coerceAtLeast(0L),
-            totalMatches = updatedTotalMatches.coerceAtLeast(0L)
+            totalMatches = updatedTotalMatches.coerceAtLeast(0L),
+            suitPity = updatedSuitPity ?: current.suitPity
         )
         val record = MatchRecord(
             id = UUID.randomUUID().toString(),
